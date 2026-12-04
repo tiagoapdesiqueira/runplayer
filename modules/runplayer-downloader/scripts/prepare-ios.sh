@@ -10,19 +10,20 @@ PYTHON_TAG="3.13-b14"
 PYTHON_ASSET="Python-3.13-iOS-support.b14.tar.gz"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+CURL_RETRY=(--retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 30)
 
 mkdir -p "$VENDOR" "$RESOURCES/app"
 
 if [ ! -d "$VENDOR/Python.xcframework" ]; then
   echo "Baixando CPython para iOS..."
-  curl -fL "https://github.com/beeware/Python-Apple-support/releases/download/$PYTHON_TAG/$PYTHON_ASSET" \
+  curl "${CURL_RETRY[@]}" -fL "https://github.com/beeware/Python-Apple-support/releases/download/$PYTHON_TAG/$PYTHON_ASSET" \
     -o "$WORK/python.tar.gz"
   tar -xzf "$WORK/python.tar.gz" -C "$WORK"
   cp -R "$WORK/Python.xcframework" "$VENDOR/"
 fi
 
 echo "Preparando a versão atual do yt-dlp..."
-curl -fsSL -H "User-Agent: RunPlayer/1.0" \
+curl "${CURL_RETRY[@]}" -fsSL -H "User-Agent: RunPlayer/1.0" \
   "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest" \
   -o "$WORK/release.json"
 
@@ -36,7 +37,7 @@ PY
 
 YTDLP_VERSION="$(sed -n '1p' "$WORK/release-info.txt")"
 YTDLP_URL="$(sed -n '2p' "$WORK/release-info.txt")"
-curl -fL -H "User-Agent: RunPlayer/1.0" "$YTDLP_URL" -o "$WORK/yt-dlp.pyz"
+curl "${CURL_RETRY[@]}" -fL -H "User-Agent: RunPlayer/1.0" "$YTDLP_URL" -o "$WORK/yt-dlp.pyz"
 
 case "$APP_PACKAGES" in
   "$ROOT"/*) rm -rf "$APP_PACKAGES" ;;
@@ -50,6 +51,5 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
 PY
 
 printf '%s\n' "$YTDLP_VERSION" > "$RESOURCES/app/yt-dlp-version.txt"
-curl -fL "https://curl.se/ca/cacert.pem" -o "$RESOURCES/app/cacert.pem"
+curl "${CURL_RETRY[@]}" -fL "https://curl.se/ca/cacert.pem" -o "$RESOURCES/app/cacert.pem"
 echo "yt-dlp $YTDLP_VERSION e Python $PYTHON_TAG preparados."
-
