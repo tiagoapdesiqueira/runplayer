@@ -225,9 +225,7 @@ private final class ExtractorRuntime {
                         return
                     }
                     try self.initializeIfNeeded()
-                    guard let pointer = url.withCString({ runplayer_python_resolve($0) }) else {
-                        throw DownloaderFailure.message("O extrator não retornou uma resposta")
-                    }
+                    let pointer = url.withCString { runplayer_python_resolve($0) }
                     defer { free(pointer) }
                     let data = Data(String(cString: pointer).utf8)
                     let payload = try JSONDecoder().decode(ResolvedAudio.self, from: data)
