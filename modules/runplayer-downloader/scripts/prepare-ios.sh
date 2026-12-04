@@ -23,21 +23,9 @@ if [ ! -d "$VENDOR/Python.xcframework" ]; then
 fi
 
 echo "Preparando a versão atual do yt-dlp..."
-curl "${CURL_RETRY[@]}" -fsSL -H "User-Agent: RunPlayer/1.0" \
-  "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest" \
-  -o "$WORK/release.json"
-
-python3 - "$WORK/release.json" "$WORK/release-info.txt" <<'PY'
-import json, sys
-release = json.load(open(sys.argv[1], encoding="utf-8"))
-asset = next(a for a in release["assets"] if a["name"] == "yt-dlp")
-with open(sys.argv[2], "w", encoding="utf-8") as out:
-    out.write(release["tag_name"] + "\n" + asset["browser_download_url"] + "\n")
-PY
-
-YTDLP_VERSION="$(sed -n '1p' "$WORK/release-info.txt")"
-YTDLP_URL="$(sed -n '2p' "$WORK/release-info.txt")"
+YTDLP_URL="https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
 curl "${CURL_RETRY[@]}" -fL -H "User-Agent: RunPlayer/1.0" "$YTDLP_URL" -o "$WORK/yt-dlp.pyz"
+YTDLP_VERSION="$(python3 "$WORK/yt-dlp.pyz" --version)"
 
 case "$APP_PACKAGES" in
   "$ROOT"/*) rm -rf "$APP_PACKAGES" ;;
