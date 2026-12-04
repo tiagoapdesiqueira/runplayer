@@ -5,7 +5,8 @@
   "scripts": {
     "start": "expo start --dev-client",
     "ios": "expo run:ios",
-    "prebuild": "expo prebuild --platform ios --clean"
+    "prebuild": "expo prebuild --platform ios --clean",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@expo/vector-icons": "^14.0.4",
@@ -27,7 +28,8 @@
     "react-native-gesture-handler": "~2.20.2",
     "react-native-image-colors": "^2.4.0",
     "react-native-reanimated": "~3.16.1",
-    "runplayer-audio": "file:./modules/runplayer-audio"
+    "runplayer-audio": "file:./modules/runplayer-audio",
+    "runplayer-downloader": "file:./modules/runplayer-downloader"
   },
   "devDependencies": {
     "@babel/core": "^7.25.0",

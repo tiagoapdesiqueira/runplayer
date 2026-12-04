@@ -37,6 +37,9 @@ jobs:
       - name: Install JS dependencies
         run: npm install --no-audit --no-fund
 
+      - name: Prepare embedded Python and yt-dlp
+        run: bash modules/runplayer-downloader/scripts/prepare-ios.sh
+
       - name: Expo prebuild (ios)
         run: npx expo prebuild --platform ios --clean --non-interactive
 

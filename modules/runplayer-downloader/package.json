@@ -1,0 +1,13 @@
+{
+  "name": "runplayer-downloader",
+  "version": "1.0.0",
+  "description": "On-device YouTube audio extraction and download for RunPlayer",
+  "main": "src/index.ts",
+  "license": "MIT",
+  "peerDependencies": {
+    "expo": "*",
+    "react": "*",
+    "react-native": "*"
+  },
+  "private": true
+}

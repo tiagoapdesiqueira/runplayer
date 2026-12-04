@@ -1,6 +1,6 @@
 # RunPlayer
 
-Reprodutor de MP3 minimalista para iPhone, pensado para corrida. Tema escuro, botões grandes, áudio em segundo plano e controles na tela de bloqueio e nos fones.
+Reprodutor de MP3/M4A minimalista para iPhone, pensado para corrida. Tema escuro, botões grandes, áudio em segundo plano e controles na tela de bloqueio e nos fones.
 
 Compilado 100% grátis sem Mac, instalado no iPhone via AltStore com Apple ID gratuito.
 
@@ -12,11 +12,14 @@ Compilado 100% grátis sem Mac, instalado no iPhone via AltStore com Apple ID gr
 
 ## O que o app faz
 
-- Lista todos os `.mp3` da pasta do app (visível em **Arquivos › No meu iPhone › RunPlayer**).
+- Lista todos os `.mp3` e `.m4a` da pasta do app (visível em **Arquivos › No meu iPhone › RunPlayer**).
+- Baixa áudio do YouTube diretamente no iPhone em M4A/AAC.
+- Salva automaticamente no padrão `Título - Artista`, com tags e capa pesquisada no iTunes.
+- Verifica atualizações do extrator no primeiro uso após 24 horas e também manualmente.
 - Toca, pausa, próxima, anterior e embaralha.
 - Mostra nome da faixa e barra de progresso.
 - Continua tocando com a tela bloqueada; aparece nos controles do lock screen e dos fones.
-- Botão para recarregar a lista depois de copiar MP3s novos.
+- Botão para recarregar a lista depois de copiar músicas novas.
 
 ---
 
@@ -115,19 +118,28 @@ Se passar dos 7 dias sem renovar, o app fica em cinza e não abre — basta rein
 
 ---
 
-## 7. Colocar MP3s no app
+## 7. Colocar músicas no app
 
 1. No iPhone, abra o app **Arquivos** (Files).
 2. Vá na aba **Explorar/Procurar** › **No meu iPhone**.
 3. Deve aparecer uma pasta chamada **RunPlayer**. Entre nela.
-4. Copie seus `.mp3` para lá (pode arrastar de outra pasta, do iCloud Drive, do app "Fotos"/"Downloads" etc.).
+4. Copie seus `.mp3` ou `.m4a` para lá (pode arrastar de outra pasta, do iCloud Drive, do app "Fotos"/"Downloads" etc.).
 5. Abra o RunPlayer e toque no botão **↻** (recarregar) no canto superior direito.
 
 A pasta só aparece em "No meu iPhone" **depois** que o RunPlayer é aberto pela primeira vez.
 
+### Baixar pelo próprio RunPlayer
+
+1. Toque no ícone de download no cabeçalho da biblioteca.
+2. Cole o link do YouTube e toque em **Buscar**.
+3. Confirme o nome no formato `Título - Artista` e escolha uma capa.
+4. Toque em **Baixar e adicionar**. O arquivo M4A entra automaticamente na biblioteca.
+
+O extrator é consultado no máximo uma vez a cada 24 horas, somente quando esse recurso é usado. O botão de atualização na mesma tela força uma verificação imediata.
+
 ### ⚠️ Aviso importante
 
-**Desinstalar o app apaga a pasta e todos os MP3s dentro dela.** Sempre mantenha uma cópia dos MP3 no PC.
+**Desinstalar o app apaga a pasta e todas as músicas dentro dela.** Sempre mantenha uma cópia dos arquivos no PC.
 
 ---
 

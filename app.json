@@ -42,7 +42,8 @@
           "healthSharePermission": "Usado para ler sua frequencia cardiaca durante o treino."
         }
       ],
-      "@bacons/apple-targets"
+      "@bacons/apple-targets",
+      "./plugins/withRunplayerDownloader"
     ]
   }
 }

@@ -11,6 +11,7 @@ import {
   Pressable,
   RefreshControl,
   SafeAreaView,
+  ScrollView,
   SectionList,
   StatusBar,
   StyleSheet,
@@ -110,6 +111,18 @@ import {
   WorkoutEntry,
 } from './workoutHistory';
 import { requestHeartRateAuth } from './healthkit';
+import {
+  ArtworkCandidate,
+  normalizeYouTubeUrl,
+  parseDownloadName,
+  searchArtwork,
+  suggestedDownloadName,
+} from './downloadMetadata';
+import {
+  DownloadResult,
+  ExtractorStatus,
+  YouTubeDownloader,
+} from './youtubeDownloader';
 
 const DOC_DIR = FileSystem.documentDirectory ?? '';
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
@@ -143,7 +156,7 @@ async function ensureFolderVisible(): Promise<void> {
     if (info.exists) return;
     await FileSystem.writeAsStringAsync(
       marker,
-      'Coloque seus arquivos .mp3 nesta pasta.\n' +
+        'Coloque seus arquivos .mp3 ou .m4a nesta pasta.\n' +
         'Depois, no Run Player, toque no botão de recarregar.\n'
     );
   } catch {}
@@ -154,11 +167,11 @@ async function listMp3s(): Promise<Mp3[]> {
   await ensureFolderVisible();
   const entries = await FileSystem.readDirectoryAsync(DOC_DIR);
   return entries
-    .filter((n) => n.toLowerCase().endsWith('.mp3'))
+    .filter((n) => /\.(?:mp3|m4a)$/i.test(n))
     .sort((a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }))
     .map((name) => ({
       id: name,
-      name: name.replace(/\.mp3$/i, ''),
+      name: name.replace(/\.(?:mp3|m4a)$/i, ''),
       uri: DOC_DIR + name,
     }));
 }
@@ -553,7 +566,7 @@ function MiniProgressBar({ onSeek }: { onSeek: (pos: number) => void }) {
       isScrubbingSv.value = false;
     });
 
-  const tap = Gesture.Tap().onEnd((e) => {
+  const tap = Gesture.Tap().onEnd((e: { x: number }) => {
     const x = Math.max(0, Math.min(barWRef.current, e.x));
     progressX.value = x;
     isScrubbingSv.value = false;
@@ -911,6 +924,278 @@ function AddSongsSheet({
   );
 }
 
+function DownloadSheet({
+  visible,
+  onClose,
+  onDownloaded,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  onDownloaded: (result: DownloadResult) => void;
+}) {
+  const [url, setUrl] = useState('');
+  const [fileName, setFileName] = useState('');
+  const [artworks, setArtworks] = useState<ArtworkCandidate[]>([]);
+  const [selectedArtwork, setSelectedArtwork] = useState<string | null>(null);
+  const [status, setStatus] = useState<ExtractorStatus | null>(null);
+  const [busy, setBusy] = useState<'info' | 'download' | 'update' | null>(null);
+  const [progress, setProgress] = useState(0);
+  const [progressMessage, setProgressMessage] = useState('');
+  const [error, setError] = useState('');
+
+  const parsed = useMemo(() => parseDownloadName(fileName), [fileName]);
+
+  useEffect(() => {
+    if (!visible) return;
+    YouTubeDownloader.getExtractorStatus().then(setStatus).catch(() => {});
+    const subscription = YouTubeDownloader.addProgressListener((event) => {
+      setProgress(event.progress);
+      setProgressMessage(event.message);
+    });
+    return () => subscription.remove();
+  }, [visible]);
+
+  const findArtwork = useCallback(async (name = fileName) => {
+    const fields = parseDownloadName(name);
+    if (!fields) {
+      setArtworks([]);
+      setSelectedArtwork(null);
+      return;
+    }
+    try {
+      const found = await searchArtwork(fields);
+      setArtworks(found);
+      setSelectedArtwork(found[0]?.artworkUrl ?? null);
+    } catch {
+      setArtworks([]);
+      setSelectedArtwork(null);
+    }
+  }, [fileName]);
+
+  const handleInspect = async () => {
+    const clean = normalizeYouTubeUrl(url);
+    if (!clean) return;
+    setBusy('info');
+    setError('');
+    setUrl(clean);
+    setArtworks([]);
+    setSelectedArtwork(null);
+    try {
+      const info = await YouTubeDownloader.inspect(clean);
+      const suggestion = suggestedDownloadName(info);
+      setFileName(suggestion);
+      await findArtwork(suggestion);
+      setStatus(await YouTubeDownloader.getExtractorStatus());
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Não foi possível obter a música.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleUpdate = async () => {
+    setBusy('update');
+    setError('');
+    try {
+      setStatus(await YouTubeDownloader.checkForUpdate(true));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Não foi possível atualizar.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleDownload = async () => {
+    if (!parsed) return;
+    setBusy('download');
+    setError('');
+    setProgress(0);
+    setProgressMessage('Preparando…');
+    try {
+      const result = await YouTubeDownloader.download({
+        url: normalizeYouTubeUrl(url),
+        fileBase: parsed.fileBase,
+        title: parsed.title,
+        artist: parsed.artist,
+        albumArtist: parsed.albumArtist,
+        artworkUrl: selectedArtwork ?? undefined,
+      });
+      onDownloaded(result);
+      setUrl('');
+      setFileName('');
+      setArtworks([]);
+      setSelectedArtwork(null);
+      setProgress(0);
+      onClose();
+      Alert.alert('Download concluído', `${result.title} foi adicionada à biblioteca.`);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'O download falhou.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <Pressable style={styles.sheetBackdrop} onPress={busy ? undefined : onClose}>
+          <Pressable style={[styles.sheet, styles.downloadSheet]} onPress={() => {}}>
+            <View style={styles.sheetHandle} />
+            <View style={styles.downloadTitleRow}>
+              <View style={styles.downloadLogo}>
+                <Ionicons name="logo-youtube" size={20} color="#fff" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.sheetTitle}>Baixar música</Text>
+                <Text style={styles.sheetSub}>YouTube para a biblioteca do RunPlayer</Text>
+              </View>
+            </View>
+
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ paddingBottom: spacing.md }}
+            >
+              <Text style={styles.downloadLabel}>Link do YouTube</Text>
+              <View style={styles.downloadInputRow}>
+                <TextInput
+                  value={url}
+                  onChangeText={(value) => {
+                    setUrl(value);
+                    setFileName('');
+                    setArtworks([]);
+                    setSelectedArtwork(null);
+                    setError('');
+                  }}
+                  placeholder="Cole o link aqui"
+                  placeholderTextColor={theme.textMuted}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  keyboardType="url"
+                  returnKeyType="search"
+                  onSubmitEditing={handleInspect}
+                  editable={!busy}
+                  style={[styles.downloadInput, { flex: 1 }]}
+                />
+                <Pressable
+                  onPress={handleInspect}
+                  disabled={!url.trim() || !!busy}
+                  style={[styles.downloadSmallBtn, (!url.trim() || !!busy) && { opacity: 0.45 }]}
+                >
+                  {busy === 'info' ? (
+                    <ActivityIndicator size="small" color={theme.accentDark} />
+                  ) : (
+                    <Text style={styles.downloadSmallBtnText}>Buscar</Text>
+                  )}
+                </Pressable>
+              </View>
+
+              <Text style={styles.downloadLabel}>Nome do arquivo</Text>
+              <TextInput
+                value={fileName}
+                onChangeText={(value) => {
+                  setFileName(value);
+                  setArtworks([]);
+                  setSelectedArtwork(null);
+                }}
+                onEndEditing={() => findArtwork()}
+                placeholder="Título - Artista"
+                placeholderTextColor={theme.textMuted}
+                editable={!busy}
+                style={styles.downloadInput}
+              />
+              <Text style={[styles.downloadHint, !parsed && fileName ? { color: theme.accent } : null]}>
+                {fileName && !parsed
+                  ? 'Use o formato: Título - Artista'
+                  : 'As tags e o nome serão salvos como Título - Artista.'}
+              </Text>
+
+              {artworks.length > 0 ? (
+                <>
+                  <View style={styles.downloadCoverHeader}>
+                    <Text style={styles.downloadLabel}>Capa</Text>
+                    <Pressable onPress={() => findArtwork()} disabled={!!busy}>
+                      <Text style={styles.downloadLink}>Buscar novamente</Text>
+                    </Pressable>
+                  </View>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                    {artworks.map((item) => {
+                      const selected = selectedArtwork === item.artworkUrl;
+                      return (
+                        <Pressable
+                          key={item.id}
+                          onPress={() => setSelectedArtwork(item.artworkUrl)}
+                          style={[styles.downloadCover, selected && styles.downloadCoverSelected]}
+                        >
+                          <Image source={{ uri: item.thumbnailUrl }} style={styles.downloadCoverImage} />
+                          {selected ? (
+                            <View style={styles.downloadCoverCheck}>
+                              <Ionicons name="checkmark" size={13} color={theme.accentDark} />
+                            </View>
+                          ) : null}
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                </>
+              ) : null}
+
+              <View style={styles.extractorRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.extractorTitle}>Extrator do YouTube</Text>
+                  <Text style={styles.extractorHint} numberOfLines={2}>
+                    {status?.message ?? 'Versão incluída no app'}
+                    {status?.installedVersion ? ` · ${status.installedVersion}` : ''}
+                  </Text>
+                </View>
+                <Pressable onPress={handleUpdate} disabled={!!busy} style={styles.extractorButton}>
+                  {busy === 'update' ? (
+                    <ActivityIndicator size="small" color={theme.accent} />
+                  ) : (
+                    <Ionicons name="refresh" size={17} color={theme.accent} />
+                  )}
+                </Pressable>
+              </View>
+
+              {busy === 'download' ? (
+                <View style={styles.downloadProgressBlock}>
+                  <View style={styles.downloadProgressTrack}>
+                    <View style={[styles.downloadProgressFill, { width: `${Math.max(3, progress * 100)}%` }]} />
+                  </View>
+                  <Text style={styles.downloadProgressText}>{progressMessage}</Text>
+                </View>
+              ) : null}
+
+              {error ? <Text style={styles.downloadError}>{error}</Text> : null}
+
+              <Pressable
+                onPress={handleDownload}
+                disabled={!parsed || !url.trim() || !!busy}
+                style={[
+                  styles.downloadPrimaryBtn,
+                  (!parsed || !url.trim() || !!busy) && { opacity: 0.45 },
+                ]}
+              >
+                {busy === 'download' ? (
+                  <ActivityIndicator size="small" color={theme.accentDark} />
+                ) : (
+                  <>
+                    <Ionicons name="download-outline" size={18} color={theme.accentDark} />
+                    <Text style={styles.downloadPrimaryText}>Baixar e adicionar</Text>
+                  </>
+                )}
+              </Pressable>
+            </ScrollView>
+          </Pressable>
+        </Pressable>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+
 function SettingsSheet({
   visible,
   crossfadeEnabled,
@@ -1196,7 +1481,7 @@ function NpProgressBar({
       isScrubbingSv.value = false;
     });
 
-  const tap = Gesture.Tap().onEnd((e) => {
+  const tap = Gesture.Tap().onEnd((e: { x: number }) => {
     const x = Math.max(0, Math.min(barWRef.current, e.x));
     progressX.value = x;
     isScrubbingSv.value = false;
@@ -1463,6 +1748,7 @@ export default function App() {
   const [crossfadeEnabled, setCrossfadeEnabled] = useState(true);
   const [crossfadeSeconds, setCrossfadeSeconds] = useState(6);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [downloadOpen, setDownloadOpen] = useState(false);
 
   useEffect(() => {
     if (viewingPlaylistId) return;
@@ -1515,25 +1801,6 @@ export default function App() {
     });
   }, []);
 
-  const softReload = useCallback(async () => {
-    setRefreshing(true);
-    try {
-      const list = await listMp3s();
-      const existing = filesByIdRef.current;
-      const merged: Enriched[] = list.map((f) => existing.get(f.id) ?? f);
-      filesByIdRef.current = new Map(merged.map((f) => [f.id, f]));
-      setFiles(merged);
-      const pls = await loadPlaylists();
-      setPlaylists(pls);
-      const newOnes = list.filter((f) => !existing.get(f.id)?.meta);
-      if (newOnes.length > 0) {
-        enrich(newOnes);
-      }
-    } finally {
-      setRefreshing(false);
-    }
-  }, [enrich]);
-
   const scheduleCacheSave = useCallback(() => {
     if (cacheSaveTimerRef.current) clearTimeout(cacheSaveTimerRef.current);
     cacheSaveTimerRef.current = setTimeout(() => {
@@ -1566,6 +1833,46 @@ export default function App() {
       }
     },
     [scheduleCacheSave]
+  );
+
+  const softReload = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const list = await listMp3s();
+      const existing = filesByIdRef.current;
+      const merged: Enriched[] = list.map(
+        (f) => existing.get(f.id) ?? (
+          metaCacheRef.current[f.id]
+            ? { ...f, meta: metaCacheRef.current[f.id] }
+            : f
+        )
+      );
+      filesByIdRef.current = new Map(merged.map((f) => [f.id, f]));
+      setFiles(merged);
+      const pls = await loadPlaylists();
+      setPlaylists(pls);
+      const newOnes = list.filter((f) => !existing.get(f.id)?.meta);
+      if (newOnes.length > 0) {
+        enrich(newOnes);
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }, [enrich]);
+
+  const handleDownloaded = useCallback(
+    async (result: DownloadResult) => {
+      const meta: Metadata = {
+        title: result.title,
+        artist: result.artist,
+        artworkUri: result.artworkUri,
+        durationSec: result.duration,
+      };
+      metaCacheRef.current[result.id] = meta;
+      await saveMetaCache(metaCacheRef.current);
+      await softReload();
+    },
+    [softReload]
   );
 
   const buildQueue = useCallback(
@@ -2403,38 +2710,60 @@ export default function App() {
 
   if (files.length === 0) {
     return (
-      <SafeAreaView style={styles.container}>
-        <StatusBar barStyle="light-content" />
-        <View style={styles.center}>
-          <Ionicons
-            name="musical-notes-outline"
-            size={56}
-            color={theme.textDim}
-            style={{ marginBottom: spacing.lg }}
-          />
-          <Text style={styles.emptyTitle}>Nenhuma música ainda</Text>
-          <Text style={styles.emptyHelp}>
-            Abra o app Arquivos no iPhone, vá em{'\n'}
-            <Text style={styles.emptyHelpBold}>No meu iPhone › Run Player</Text>
-            {'\n'}e coloque seus arquivos .mp3 ali.
-          </Text>
-          <Pressable
-            style={styles.emptyBtn}
-            onPress={() => {
-              hapLight();
-              reload();
-            }}
-          >
+      <View style={styles.container}>
+        <SafeAreaView style={styles.container}>
+          <StatusBar barStyle="light-content" />
+          <View style={styles.center}>
             <Ionicons
-              name="refresh"
-              size={16}
-              color={theme.text}
-              style={{ marginRight: spacing.sm }}
+              name="musical-notes-outline"
+              size={56}
+              color={theme.textDim}
+              style={{ marginBottom: spacing.lg }}
             />
-            <Text style={styles.emptyBtnText}>Recarregar</Text>
-          </Pressable>
-        </View>
-      </SafeAreaView>
+            <Text style={styles.emptyTitle}>Nenhuma música ainda</Text>
+            <Text style={styles.emptyHelp}>
+              Abra o app Arquivos no iPhone, vá em{'\n'}
+              <Text style={styles.emptyHelpBold}>No meu iPhone › Run Player</Text>
+              {'\n'}e coloque seus arquivos .mp3 ou .m4a ali.
+            </Text>
+            <Pressable
+              style={[styles.emptyBtn, { marginBottom: spacing.sm }]}
+              onPress={() => {
+                hapLight();
+                setDownloadOpen(true);
+              }}
+            >
+              <Ionicons
+                name="logo-youtube"
+                size={17}
+                color={theme.accentDark}
+                style={{ marginRight: spacing.sm }}
+              />
+              <Text style={styles.emptyBtnText}>Baixar do YouTube</Text>
+            </Pressable>
+            <Pressable
+              style={styles.emptyBtn}
+              onPress={() => {
+                hapLight();
+                reload();
+              }}
+            >
+              <Ionicons
+                name="refresh"
+                size={16}
+                color={theme.text}
+                style={{ marginRight: spacing.sm }}
+              />
+              <Text style={styles.emptyBtnText}>Recarregar</Text>
+            </Pressable>
+          </View>
+        </SafeAreaView>
+        <DownloadSheet
+          visible={downloadOpen}
+          onClose={() => setDownloadOpen(false)}
+          onDownloaded={handleDownloaded}
+        />
+      </View>
     );
   }
 
@@ -2681,6 +3010,20 @@ export default function App() {
                     <Text style={styles.topKicker}>Biblioteca</Text>
                     <Text style={styles.topTitle}>Suas músicas</Text>
                   </View>
+                  <Pressable
+                    hitSlop={10}
+                    onPress={() => {
+                      hapLight();
+                      setDownloadOpen(true);
+                    }}
+                    style={styles.subtleIconBtn}
+                  >
+                    <Ionicons
+                      name="download-outline"
+                      size={18}
+                      color={theme.textSoft}
+                    />
+                  </Pressable>
                   <Pressable
                     hitSlop={10}
                     onPress={() => {
@@ -3115,6 +3458,12 @@ export default function App() {
           setCrossfadeSeconds(n);
           saveCrossfadeSeconds(n).catch(() => {});
         }}
+      />
+
+      <DownloadSheet
+        visible={downloadOpen}
+        onClose={() => setDownloadOpen(false)}
+        onDownloaded={handleDownloaded}
       />
     </View>
   );
@@ -3816,6 +4165,180 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 2,
     marginBottom: spacing.lg,
+  },
+  downloadSheet: {
+    maxHeight: '92%',
+    paddingBottom: spacing.lg,
+  },
+  downloadTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: spacing.md,
+  },
+  downloadLogo: {
+    width: 40,
+    height: 40,
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#ff0033',
+    marginRight: spacing.md,
+  },
+  downloadLabel: {
+    color: theme.textSoft,
+    fontFamily: ff,
+    fontSize: font.caption,
+    fontWeight: weight.semibold,
+    marginTop: spacing.md,
+    marginBottom: spacing.xs,
+  },
+  downloadInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  downloadInput: {
+    minHeight: 44,
+    color: theme.text,
+    fontFamily: ff,
+    fontSize: font.body,
+    backgroundColor: theme.surface,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  downloadSmallBtn: {
+    height: 44,
+    minWidth: 76,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: theme.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  downloadSmallBtnText: {
+    color: theme.accentDark,
+    fontFamily: ff,
+    fontSize: font.button,
+    fontWeight: weight.bold,
+  },
+  downloadHint: {
+    color: theme.textMuted,
+    fontFamily: ff,
+    fontSize: font.tiny,
+    marginTop: spacing.xs,
+  },
+  downloadCoverHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+  },
+  downloadLink: {
+    color: theme.accent,
+    fontFamily: ff,
+    fontSize: font.caption,
+    fontWeight: weight.semibold,
+    marginBottom: spacing.xs,
+  },
+  downloadCover: {
+    width: 72,
+    height: 72,
+    borderRadius: radius.md,
+    marginRight: spacing.sm,
+    padding: 2,
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  downloadCoverSelected: {
+    borderColor: theme.accent,
+  },
+  downloadCoverImage: {
+    width: '100%',
+    height: '100%',
+    borderRadius: radius.sm,
+  },
+  downloadCoverCheck: {
+    position: 'absolute',
+    right: -3,
+    bottom: -3,
+    width: 22,
+    height: 22,
+    borderRadius: radius.full,
+    backgroundColor: theme.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  extractorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.surface,
+    borderRadius: radius.md,
+    padding: spacing.md,
+    marginTop: spacing.lg,
+  },
+  extractorTitle: {
+    color: theme.text,
+    fontFamily: ff,
+    fontSize: font.small,
+    fontWeight: weight.semibold,
+  },
+  extractorHint: {
+    color: theme.textMuted,
+    fontFamily: ff,
+    fontSize: font.tiny,
+    marginTop: 2,
+  },
+  extractorButton: {
+    width: 36,
+    height: 36,
+    borderRadius: radius.full,
+    backgroundColor: theme.accentSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: spacing.sm,
+  },
+  downloadProgressBlock: {
+    marginTop: spacing.lg,
+  },
+  downloadProgressTrack: {
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: theme.surfaceHigh,
+    overflow: 'hidden',
+  },
+  downloadProgressFill: {
+    height: '100%',
+    borderRadius: 3,
+    backgroundColor: theme.accent,
+  },
+  downloadProgressText: {
+    color: theme.textMuted,
+    fontFamily: ff,
+    fontSize: font.caption,
+    marginTop: spacing.xs,
+  },
+  downloadError: {
+    color: '#ff6b6b',
+    fontFamily: ff,
+    fontSize: font.caption,
+    lineHeight: 18,
+    marginTop: spacing.md,
+  },
+  downloadPrimaryBtn: {
+    minHeight: 48,
+    borderRadius: radius.full,
+    backgroundColor: theme.accent,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    marginTop: spacing.lg,
+  },
+  downloadPrimaryText: {
+    color: theme.accentDark,
+    fontFamily: ff,
+    fontSize: font.button,
+    fontWeight: weight.bold,
   },
   sheetList: { maxHeight: 420 },
   sheetItem: {

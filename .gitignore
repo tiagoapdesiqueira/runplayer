@@ -1,4 +1,10 @@
 node_modules/
+__pycache__/
+*.pyc
+modules/runplayer-downloader/ios/vendor/
+modules/runplayer-downloader/ios/Resources/app_packages/
+modules/runplayer-downloader/ios/Resources/app/cacert.pem
+modules/runplayer-downloader/ios/Resources/app/yt-dlp-version.txt
 .expo/
 dist/
 web-build/
