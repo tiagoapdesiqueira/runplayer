@@ -18,10 +18,13 @@ module.exports = function withRunplayerDownloader(config) {
     const script = [
       'set -e',
       'PY_ROOT="$SRCROOT/../modules/runplayer-downloader/ios"',
-      'source "$PY_ROOT/vendor/Python.xcframework/build/utils.sh"',
-      'install_python "$PY_ROOT/vendor/Python.xcframework" "$PY_ROOT/Resources/app"',
+      'PY_XCFRAMEWORK="../modules/runplayer-downloader/ios/vendor/Python.xcframework"',
+      'source "$PROJECT_DIR/$PY_XCFRAMEWORK/build/utils.sh"',
+      'mkdir -p "$CODESIGNING_FOLDER_PATH/app"',
+      'ditto "$PY_ROOT/Resources/app" "$CODESIGNING_FOLDER_PATH/app"',
       'mkdir -p "$CODESIGNING_FOLDER_PATH/app_packages"',
       'ditto "$PY_ROOT/Resources/app_packages" "$CODESIGNING_FOLDER_PATH/app_packages"',
+      'install_python "$PY_XCFRAMEWORK" app app_packages',
     ].join('\n');
 
     project.addBuildPhase([], 'PBXShellScriptBuildPhase', PHASE_NAME, target, {

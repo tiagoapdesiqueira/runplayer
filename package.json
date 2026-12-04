@@ -6,6 +6,7 @@
     "start": "expo start --dev-client",
     "ios": "expo run:ios",
     "prebuild": "expo prebuild --platform ios --clean",
+    "test:downloader-build-phase": "node scripts/test-downloader-build-phase.js",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

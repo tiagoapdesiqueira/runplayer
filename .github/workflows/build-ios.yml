@@ -37,6 +37,9 @@ jobs:
       - name: Install JS dependencies
         run: npm install --no-audit --no-fund
 
+      - name: Validate downloader build phase
+        run: npm run test:downloader-build-phase
+
       - name: Prepare embedded Python and yt-dlp
         run: bash modules/runplayer-downloader/scripts/prepare-ios.sh
 
