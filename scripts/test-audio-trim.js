@@ -79,4 +79,14 @@ assert(
   'O salvamento precisa migrar as referências e restaurar a posição'
 );
 
+const editor = fs.readFileSync(path.join(root, 'AudioTrimEditor.tsx'), 'utf8');
+assert(
+  editor.includes('onPanResponderRelease'),
+  'Soltar os marcadores precisa iniciar a prévia do ponto ajustado'
+);
+assert(
+  /endRef\.current\s*-\s*10/.test(editor),
+  'A prévia do fim precisa começar dez segundos antes do marcador'
+);
+
 console.log('Recorte, migração de referências e contrato nativo validados.');

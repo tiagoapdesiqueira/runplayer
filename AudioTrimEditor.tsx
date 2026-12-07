@@ -57,6 +57,40 @@ export default function AudioTrimEditor({ target, onCancel, onSave }: Props) {
   const durationRef = useRef(0);
   const widthRef = useRef(1);
   const dragOriginRef = useRef(0);
+  const targetRef = useRef<AudioTrimTarget | null>(target);
+  targetRef.current = target;
+
+  const playPreviewRange = async (previewStart: number, previewEnd: number) => {
+    const currentTarget = targetRef.current;
+    if (!currentTarget) return;
+    try {
+      setError('');
+      setPreviewPosition(previewStart);
+      await RunplayerAudioEditor.startPreview(
+        currentTarget.uri,
+        previewStart,
+        previewEnd
+      );
+    } catch (reason: any) {
+      setError(reason?.message || 'Não foi possível reproduzir a seleção.');
+    }
+  };
+
+  const previewFromStart = () => {
+    void playPreviewRange(startRef.current, endRef.current);
+  };
+
+  const previewBeforeEnd = () => {
+    void playPreviewRange(
+      Math.max(startRef.current, endRef.current - 10),
+      endRef.current
+    );
+  };
+
+  const stopPreviewForAdjustment = () => {
+    setPreviewPlaying(false);
+    RunplayerAudioEditor.stopPreview().catch(() => {});
+  };
 
   const updateStart = (value: number) => {
     const next = Math.max(
@@ -82,12 +116,14 @@ export default function AudioTrimEditor({ target, onCancel, onSave }: Props) {
         onStartShouldSetPanResponder: () => true,
         onMoveShouldSetPanResponder: () => true,
         onPanResponderGrant: () => {
+          stopPreviewForAdjustment();
           dragOriginRef.current = startRef.current;
         },
         onPanResponderMove: (_, gesture) => {
           const delta = (gesture.dx / Math.max(1, widthRef.current)) * durationRef.current;
           updateStart(dragOriginRef.current + delta);
         },
+        onPanResponderRelease: previewFromStart,
       }),
     []
   );
@@ -98,12 +134,14 @@ export default function AudioTrimEditor({ target, onCancel, onSave }: Props) {
         onStartShouldSetPanResponder: () => true,
         onMoveShouldSetPanResponder: () => true,
         onPanResponderGrant: () => {
+          stopPreviewForAdjustment();
           dragOriginRef.current = endRef.current;
         },
         onPanResponderMove: (_, gesture) => {
           const delta = (gesture.dx / Math.max(1, widthRef.current)) * durationRef.current;
           updateEnd(dragOriginRef.current + delta);
         },
+        onPanResponderRelease: previewBeforeEnd,
       }),
     []
   );
@@ -156,8 +194,7 @@ export default function AudioTrimEditor({ target, onCancel, onSave }: Props) {
       if (previewPlaying) {
         await RunplayerAudioEditor.stopPreview();
       } else {
-        setPreviewPosition(start);
-        await RunplayerAudioEditor.startPreview(target.uri, start, end);
+        await playPreviewRange(start, end);
       }
     } catch (reason: any) {
       setError(reason?.message || 'Não foi possível reproduzir a seleção.');
@@ -290,12 +327,18 @@ export default function AudioTrimEditor({ target, onCancel, onSave }: Props) {
           <AdjustmentRow
             label="Início"
             value={start}
-            onAdjust={(delta) => updateStart(startRef.current + delta)}
+            onAdjust={(delta) => {
+              updateStart(startRef.current + delta);
+              previewFromStart();
+            }}
           />
           <AdjustmentRow
             label="Fim"
             value={end}
-            onAdjust={(delta) => updateEnd(endRef.current + delta)}
+            onAdjust={(delta) => {
+              updateEnd(endRef.current + delta);
+              previewBeforeEnd();
+            }}
           />
 
           {error ? <Text style={styles.error}>{error}</Text> : null}
