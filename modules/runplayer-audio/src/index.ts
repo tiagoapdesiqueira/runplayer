@@ -1,7 +1,6 @@
 import { NativeModule, requireNativeModule } from 'expo-modules-core';
 
 import type {
-  RemoteCommandDiagnostic,
   RunplayerAudioEvents,
   RunplayerAudioTrack,
 } from './types';
@@ -33,8 +32,6 @@ declare class RunplayerAudioModule extends NativeModule<RunplayerAudioEvents> {
   getDuration(): number;
   getIsPlaying(): boolean;
   getActiveIndex(): number;
-  getRemoteCommandDiagnostics(): RemoteCommandDiagnostic[];
-  clearRemoteCommandDiagnostics(): void;
 }
 
 export default requireNativeModule<RunplayerAudioModule>('RunplayerAudio');

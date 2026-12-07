@@ -107,13 +107,6 @@ public class RunplayerAudioModule: Module {
             return self.player?.activeIndex ?? -1
         }
 
-        Function("getRemoteCommandDiagnostics") { () -> [[String: Any]] in
-            return self.player?.getRemoteCommandDiagnostics() ?? []
-        }
-
-        Function("clearRemoteCommandDiagnostics") {
-            self.player?.clearRemoteCommandDiagnostics()
-        }
     }
 }
 

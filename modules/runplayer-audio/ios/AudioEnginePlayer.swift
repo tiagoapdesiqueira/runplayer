@@ -61,8 +61,6 @@ final class AudioEnginePlayer {
     private var sessionRouteObserver: NSObjectProtocol?
     private var engineConfigObserver: NSObjectProtocol?
     private var remoteCommandTargets: [(MPRemoteCommand, Any)] = []
-    private var remoteCommandSequence = 0
-    private var remoteCommandDiagnostics: [[String: Any]] = []
 
     init() {
         setupEngine()
@@ -711,7 +709,7 @@ final class AudioEnginePlayer {
 
         let playTarget = center.playCommand.addTarget { [weak self] _ in
             guard let self = self else { return .noSuchContent }
-            self.performRemoteCommand(named: "play") {
+            self.performRemoteCommand {
                 self.play()
                 self.delegate?.playerRemoteCommand("play")
             }
@@ -721,7 +719,7 @@ final class AudioEnginePlayer {
 
         let pauseTarget = center.pauseCommand.addTarget { [weak self] _ in
             guard let self = self else { return .noSuchContent }
-            self.performRemoteCommand(named: "pause") {
+            self.performRemoteCommand {
                 // Some EarPods send a second pause command for the centre
                 // button even though Now Playing already reports rate zero.
                 // In that state this is the user's toggle-to-resume click.
@@ -739,7 +737,7 @@ final class AudioEnginePlayer {
 
         let toggleTarget = center.togglePlayPauseCommand.addTarget { [weak self] _ in
             guard let self = self else { return .noSuchContent }
-            self.performRemoteCommand(named: "toggle") {
+            self.performRemoteCommand {
                 if self._isPlaying {
                     self.pause()
                     self.delegate?.playerRemoteCommand("pause")
@@ -754,7 +752,7 @@ final class AudioEnginePlayer {
 
         let nextTarget = center.nextTrackCommand.addTarget { [weak self] _ in
             guard let self = self else { return .noSuchContent }
-            self.performRemoteCommand(named: "next") {
+            self.performRemoteCommand {
                 self.skipToNext()
                 self.delegate?.playerRemoteCommand("next")
             }
@@ -764,7 +762,7 @@ final class AudioEnginePlayer {
 
         let previousTarget = center.previousTrackCommand.addTarget { [weak self] _ in
             guard let self = self else { return .noSuchContent }
-            self.performRemoteCommand(named: "previous") {
+            self.performRemoteCommand {
                 self.skipToPrevious()
                 self.delegate?.playerRemoteCommand("prev")
             }
@@ -777,7 +775,7 @@ final class AudioEnginePlayer {
                 return .commandFailed
             }
             guard let self = self else { return .noSuchContent }
-            self.performRemoteCommand(named: "seek") {
+            self.performRemoteCommand {
                 self.seek(to: event.positionTime)
             }
             return .success
@@ -797,45 +795,11 @@ final class AudioEnginePlayer {
         center.changePlaybackPositionCommand.isEnabled = hasTrack
     }
 
-    private func performRemoteCommand(
-        named command: String,
-        _ action: @escaping () -> Void
-    ) {
-        let run = {
-            let wasPlaying = self._isPlaying
+    private func performRemoteCommand(_ action: @escaping () -> Void) {
+        if Thread.isMainThread {
             action()
-            self.remoteCommandSequence += 1
-            let rate = MPNowPlayingInfoCenter.default().nowPlayingInfo?[
-                MPNowPlayingInfoPropertyPlaybackRate
-            ] as? NSNumber
-            self.remoteCommandDiagnostics.append([
-                "sequence": self.remoteCommandSequence,
-                "command": command,
-                "wasPlaying": wasPlaying,
-                "isPlaying": self._isPlaying,
-                "nodeIsPlaying": self.currentNode.isPlaying,
-                "engineIsRunning": self.engine.isRunning,
-                "nowPlayingRate": rate?.doubleValue ?? -1,
-            ])
-            if self.remoteCommandDiagnostics.count > 12 {
-                self.remoteCommandDiagnostics.removeFirst(
-                    self.remoteCommandDiagnostics.count - 12
-                )
-            }
+        } else {
+            DispatchQueue.main.sync(execute: action)
         }
-        if Thread.isMainThread { run() } else { DispatchQueue.main.sync(execute: run) }
-    }
-
-    func getRemoteCommandDiagnostics() -> [[String: Any]] {
-        if Thread.isMainThread { return remoteCommandDiagnostics }
-        return DispatchQueue.main.sync { remoteCommandDiagnostics }
-    }
-
-    func clearRemoteCommandDiagnostics() {
-        let clear = {
-            self.remoteCommandDiagnostics.removeAll()
-            self.remoteCommandSequence = 0
-        }
-        if Thread.isMainThread { clear() } else { DispatchQueue.main.sync(execute: clear) }
     }
 }
