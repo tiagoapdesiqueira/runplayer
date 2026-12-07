@@ -17,16 +17,17 @@ export function canStartDownload(
   parsed: ParsedDownloadName | null,
   url: string,
   busy: string | null,
-  artworkBusy: boolean
+  artworkBusy: boolean,
+  selectedArtwork: string | null
 ): boolean {
-  return !!parsed && !!url.trim() && !busy && !artworkBusy;
+  return !!parsed && !!url.trim() && !busy && !artworkBusy && !!selectedArtwork;
 }
 
 export function pickArtworkUrl(
   selectedArtwork: string | null,
-  artworks: Array<Pick<ArtworkCandidate, 'artworkUrl'>>
+  _artworks: Array<Pick<ArtworkCandidate, 'artworkUrl'>>
 ): string | undefined {
-  return selectedArtwork ?? artworks[0]?.artworkUrl;
+  return selectedArtwork ?? undefined;
 }
 
 const FEATURE_RE = /\s+(?:ft\.|feat\.)\s+/i;

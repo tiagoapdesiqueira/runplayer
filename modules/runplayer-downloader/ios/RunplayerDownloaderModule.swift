@@ -363,6 +363,10 @@ public final class RunplayerDownloaderModule: Module {
         AsyncFunction("download") { (request: DownloadRequest) async throws -> [String: Any] in
             try await self.download(request)
         }
+
+        AsyncFunction("readEmbeddedMetadata") { (uri: String, key: String) throws -> [String: Any] in
+            try self.readEmbeddedMetadata(uri: uri, key: key)
+        }
     }
 
     private func emitProgress(_ value: Double, _ message: String) {
@@ -417,7 +421,10 @@ public final class RunplayerDownloaderModule: Module {
             "artist": options.artist,
             "albumArtist": options.albumArtist,
         ]
-        if let artworkURI { result["artworkUri"] = artworkURI.absoluteString }
+        if let artworkURI {
+            result["artworkUri"] = artworkURI.absoluteString
+            result["artworkFileName"] = artworkURI.lastPathComponent
+        }
         if let duration = resolved.duration { result["duration"] = duration }
         return result
     }
@@ -429,8 +436,58 @@ public final class RunplayerDownloaderModule: Module {
         return data
     }
 
+    private func readEmbeddedMetadata(uri: String, key: String) throws -> [String: Any] {
+        guard let url = URL(string: uri), url.isFileURL else {
+            throw DownloaderFailure.message("Arquivo de áudio inválido")
+        }
+        let asset = AVURLAsset(url: url)
+        let metadata = asset.commonMetadata
+        var result: [String: Any] = [:]
+
+        if let item = AVMetadataItem.metadataItems(
+            from: metadata,
+            filteredByIdentifier: .commonIdentifierTitle
+        ).first, let value = item.stringValue, !value.isEmpty {
+            result["title"] = value
+        }
+        if let item = AVMetadataItem.metadataItems(
+            from: metadata,
+            filteredByIdentifier: .commonIdentifierArtist
+        ).first, let value = item.stringValue, !value.isEmpty {
+            result["artist"] = value
+        }
+        var recoveredArtwork = false
+        if let item = AVMetadataItem.metadataItems(
+            from: metadata,
+            filteredByIdentifier: .commonIdentifierArtwork
+        ).first, let data = item.dataValue, let artworkURI = try saveArtwork(data, key: key) {
+            result["artworkUri"] = artworkURI.absoluteString
+            result["artworkFileName"] = artworkURI.lastPathComponent
+            recoveredArtwork = true
+        }
+        if !recoveredArtwork {
+            let originalKey = url.deletingPathExtension().lastPathComponent
+                .replacingOccurrences(of: " \\(\\d+\\)$", with: "", options: .regularExpression)
+            if let artworkURI = try? artworkDestination(key: originalKey),
+               FileManager.default.fileExists(atPath: artworkURI.path) {
+                result["artworkUri"] = artworkURI.absoluteString
+                result["artworkFileName"] = artworkURI.lastPathComponent
+            }
+        }
+
+        let duration = CMTimeGetSeconds(asset.duration)
+        if duration.isFinite && duration > 0 { result["durationSec"] = duration }
+        return result
+    }
+
     private func saveArtwork(_ data: Data?, key: String) throws -> URL? {
         guard let data else { return nil }
+        let destination = try artworkDestination(key: key)
+        try data.write(to: destination, options: .atomic)
+        return destination
+    }
+
+    private func artworkDestination(key: String) throws -> URL {
         let documents = try FileManager.default.url(
             for: .documentDirectory,
             in: .userDomainMask,
@@ -441,9 +498,7 @@ public final class RunplayerDownloaderModule: Module {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let hash = SHA256.hash(data: Data(key.utf8)).prefix(10)
             .map { String(format: "%02x", $0) }.joined()
-        let destination = directory.appendingPathComponent("download-\(hash).jpg")
-        try data.write(to: destination, options: .atomic)
-        return destination
+        return directory.appendingPathComponent("download-\(hash).jpg")
     }
 
     private func uniqueDestination(for requestedName: String) throws -> URL {

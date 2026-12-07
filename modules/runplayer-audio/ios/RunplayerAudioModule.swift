@@ -40,6 +40,10 @@ public class RunplayerAudioModule: Module {
             self.player?.pause()
         }
 
+        AsyncFunction("setRepeatMode") { (mode: Int) in
+            self.player?.setRepeatMode(mode)
+        }
+
         AsyncFunction("seek") { (positionSec: Double) in
             self.player?.seek(to: positionSec)
         }

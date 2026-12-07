@@ -1,9 +1,12 @@
 import * as FileSystem from 'expo-file-system';
+import RunplayerDownloader from 'runplayer-downloader';
+import { artworkFileNameFromUri } from './artworkStorage';
 
 export interface Metadata {
   title?: string;
   artist?: string;
   artworkUri?: string;
+  artworkFileName?: string;
   gainDb?: number;
   durationSec?: number;
 }
@@ -305,7 +308,11 @@ export async function readId3(uri: string, trackKey: string): Promise<Metadata> 
     header[1] !== 0x44 ||
     header[2] !== 0x33
   ) {
-    return {};
+    try {
+      return await RunplayerDownloader.readEmbeddedMetadata(uri, trackKey);
+    } catch {
+      return {};
+    }
   }
   const version = header[3];
   const flags = header[5];
@@ -374,6 +381,10 @@ export async function readId3(uri: string, trackKey: string): Promise<Metadata> 
   if (result.durationSec == null) {
     const d = await readDuration(uri, tagSize);
     if (d) result.durationSec = d;
+  }
+
+  if (result.artworkUri) {
+    result.artworkFileName = artworkFileNameFromUri(result.artworkUri);
   }
 
   return result;

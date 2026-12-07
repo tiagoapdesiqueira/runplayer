@@ -9,6 +9,7 @@ declare class RunplayerAudioModule extends NativeModule<RunplayerAudioEvents> {
   setQueue(tracks: RunplayerAudioTrack[], startIndex: number): Promise<void>;
   play(): Promise<void>;
   pause(): Promise<void>;
+  setRepeatMode(mode: number): Promise<void>;
   seek(positionSec: number): Promise<void>;
   skipToIndex(index: number): Promise<void>;
   skipToNext(): Promise<void>;

@@ -19,6 +19,12 @@ struct QueuedTrack {
 
 private enum Slot { case a, b }
 
+private enum PlayerRepeatMode: Int {
+    case off = 0
+    case track = 1
+    case queue = 2
+}
+
 final class AudioEnginePlayer {
     weak var delegate: AudioEnginePlayerDelegate?
 
@@ -40,6 +46,8 @@ final class AudioEnginePlayer {
     private(set) var activeIndex: Int = -1
 
     private var _isPlaying = false
+    private var repeatMode: PlayerRepeatMode = .queue
+    private var resumeAfterInterruption = false
     private var pausedPosition: Double = 0
     private var seekOffset: Double = 0
     private var playAnchorHostTime: TimeInterval = 0
@@ -51,6 +59,7 @@ final class AudioEnginePlayer {
     private var sessionInterruptObserver: NSObjectProtocol?
     private var sessionRouteObserver: NSObjectProtocol?
     private var engineConfigObserver: NSObjectProtocol?
+    private var remoteCommandTargets: [(MPRemoteCommand, Any)] = []
 
     init() {
         setupEngine()
@@ -71,6 +80,10 @@ final class AudioEnginePlayer {
         if let obs = engineConfigObserver {
             NotificationCenter.default.removeObserver(obs)
         }
+        for (command, target) in remoteCommandTargets {
+            command.removeTarget(target)
+        }
+        remoteCommandTargets.removeAll()
         stopNode(nodeA)
         stopNode(nodeB)
         engine.stop()
@@ -85,7 +98,6 @@ final class AudioEnginePlayer {
         engine.connect(nodeA, to: engine.mainMixerNode, format: format)
         engine.connect(nodeB, to: engine.mainMixerNode, format: format)
         engine.prepare()
-        tryStartEngine()
     }
 
     private func tryStartEngine() {
@@ -101,7 +113,6 @@ final class AudioEnginePlayer {
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playback, mode: .default, options: [])
-            try session.setActive(true)
         } catch {
             NSLog("RunplayerAudio: audio session setup failed: \(error)")
         }
@@ -140,11 +151,14 @@ final class AudioEnginePlayer {
 
         switch type {
         case .began:
-            pause()
+            resumeAfterInterruption = _isPlaying
+            if _isPlaying { pause(preserveInterruptionIntent: true) }
         case .ended:
+            let shouldResume = resumeAfterInterruption
+            resumeAfterInterruption = false
             if let optRaw = info[AVAudioSessionInterruptionOptionKey] as? UInt {
                 let opts = AVAudioSession.InterruptionOptions(rawValue: optRaw)
-                if opts.contains(.shouldResume) { play() }
+                if shouldResume && opts.contains(.shouldResume) { play() }
             }
         @unknown default: break
         }
@@ -258,7 +272,18 @@ final class AudioEnginePlayer {
         if let outgoing = crossfadeOutgoingNode, node === outgoing { return }
         guard node === currentNode else { return }
         guard _isPlaying else { return }
-        skipToNext()
+        switch repeatMode {
+        case .track:
+            skip(to: activeIndex)
+        case .queue:
+            skip(to: activeIndex + 1 < queue.count ? activeIndex + 1 : 0)
+        case .off:
+            if activeIndex + 1 < queue.count {
+                skip(to: activeIndex + 1)
+            } else {
+                finishPlaybackAtEnd()
+            }
+        }
     }
 
     // MARK: - Transport
@@ -268,10 +293,17 @@ final class AudioEnginePlayer {
             DispatchQueue.main.async { [weak self] in self?.play() }
             return
         }
+        do {
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {
+            NSLog("RunplayerAudio: audio session activation failed: \(error)")
+            return
+        }
         tryStartEngine()
         if currentFile == nil, activeIndex >= 0 {
             loadTrack(at: activeIndex, into: activeSlot)
         }
+        guard currentFile != nil else { return }
         if !currentNode.isPlaying {
             currentNode.play()
         }
@@ -283,11 +315,14 @@ final class AudioEnginePlayer {
         pushNowPlaying()
     }
 
-    func pause() {
+    func pause(preserveInterruptionIntent: Bool = false) {
         guard Thread.isMainThread else {
-            DispatchQueue.main.async { [weak self] in self?.pause() }
+            DispatchQueue.main.async { [weak self] in
+                self?.pause(preserveInterruptionIntent: preserveInterruptionIntent)
+            }
             return
         }
+        if !preserveInterruptionIntent { resumeAfterInterruption = false }
         pausedPosition = currentPosition
         currentNode.pause()
         _isPlaying = false
@@ -349,8 +384,13 @@ final class AudioEnginePlayer {
             return
         }
         guard !queue.isEmpty else { return }
-        let next = activeIndex + 1 < queue.count ? activeIndex + 1 : 0
-        skip(to: next)
+        if activeIndex + 1 < queue.count {
+            skip(to: activeIndex + 1)
+        } else if repeatMode == .off {
+            finishPlaybackAtEnd()
+        } else {
+            skip(to: 0)
+        }
     }
 
     func skipToPrevious() {
@@ -363,8 +403,33 @@ final class AudioEnginePlayer {
             seek(to: 0)
             return
         }
-        let prev = activeIndex - 1 >= 0 ? activeIndex - 1 : queue.count - 1
-        skip(to: prev)
+        if activeIndex > 0 {
+            skip(to: activeIndex - 1)
+        } else if repeatMode != .off {
+            skip(to: queue.count - 1)
+        }
+    }
+
+    func setRepeatMode(_ rawValue: Int) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in self?.setRepeatMode(rawValue) }
+            return
+        }
+        repeatMode = PlayerRepeatMode(rawValue: rawValue) ?? .off
+        if repeatMode == .track || (repeatMode == .off && activeIndex == queue.count - 1) {
+            cancelCrossfade()
+        }
+    }
+
+    private func finishPlaybackAtEnd() {
+        cancelCrossfade()
+        currentNode.pause()
+        pausedPosition = currentDuration
+        seekOffset = pausedPosition
+        _isPlaying = false
+        delegate?.playerDidChangeState(isPlaying: false)
+        stopPositionTimer()
+        pushNowPlaying()
     }
 
     func removeTracks(at indices: [Int]) {
@@ -431,6 +496,8 @@ final class AudioEnginePlayer {
             return
         }
         guard _isPlaying, durationSec > 0, !queue.isEmpty, activeIndex >= 0 else { return }
+        if repeatMode == .track { return }
+        if repeatMode == .off && activeIndex == queue.count - 1 { return }
         // JS progress arrives in intervals, so by the time this call reaches
         // native code there can be less time remaining than the selected fade.
         // Finish slightly before the outgoing file ends to keep its completion
@@ -558,6 +625,7 @@ final class AudioEnginePlayer {
 
     private func pushNowPlaying() {
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+        info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
         info[MPNowPlayingInfoPropertyPlaybackRate] = _isPlaying ? 1.0 : 0.0
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = currentPosition
         info[MPMediaItemPropertyPlaybackDuration] = currentDuration
@@ -583,32 +651,79 @@ final class AudioEnginePlayer {
         center.previousTrackCommand.isEnabled = true
         center.changePlaybackPositionCommand.isEnabled = true
 
-        center.playCommand.addTarget { [weak self] _ in
-            self?.delegate?.playerRemoteCommand("play")
-            self?.play()
+        center.togglePlayPauseCommand.isEnabled = true
+
+        let playTarget = center.playCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .noSuchContent }
+            self.performRemoteCommand {
+                self.play()
+                self.delegate?.playerRemoteCommand("play")
+            }
             return .success
         }
-        center.pauseCommand.addTarget { [weak self] _ in
-            self?.delegate?.playerRemoteCommand("pause")
-            self?.pause()
+        remoteCommandTargets.append((center.playCommand, playTarget))
+
+        let pauseTarget = center.pauseCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .noSuchContent }
+            self.performRemoteCommand {
+                self.pause()
+                self.delegate?.playerRemoteCommand("pause")
+            }
             return .success
         }
-        center.nextTrackCommand.addTarget { [weak self] _ in
-            self?.delegate?.playerRemoteCommand("next")
-            self?.skipToNext()
+        remoteCommandTargets.append((center.pauseCommand, pauseTarget))
+
+        let toggleTarget = center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .noSuchContent }
+            self.performRemoteCommand {
+                if self._isPlaying {
+                    self.pause()
+                    self.delegate?.playerRemoteCommand("pause")
+                } else {
+                    self.play()
+                    self.delegate?.playerRemoteCommand("play")
+                }
+            }
             return .success
         }
-        center.previousTrackCommand.addTarget { [weak self] _ in
-            self?.delegate?.playerRemoteCommand("prev")
-            self?.skipToPrevious()
+        remoteCommandTargets.append((center.togglePlayPauseCommand, toggleTarget))
+
+        let nextTarget = center.nextTrackCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .noSuchContent }
+            self.performRemoteCommand {
+                self.skipToNext()
+                self.delegate?.playerRemoteCommand("next")
+            }
             return .success
         }
-        center.changePlaybackPositionCommand.addTarget { [weak self] evt in
+        remoteCommandTargets.append((center.nextTrackCommand, nextTarget))
+
+        let previousTarget = center.previousTrackCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .noSuchContent }
+            self.performRemoteCommand {
+                self.skipToPrevious()
+                self.delegate?.playerRemoteCommand("prev")
+            }
+            return .success
+        }
+        remoteCommandTargets.append((center.previousTrackCommand, previousTarget))
+
+        let positionTarget = center.changePlaybackPositionCommand.addTarget { [weak self] evt in
             guard let event = evt as? MPChangePlaybackPositionCommandEvent else {
                 return .commandFailed
             }
-            self?.seek(to: event.positionTime)
+            guard let self = self else { return .noSuchContent }
+            self.performRemoteCommand { self.seek(to: event.positionTime) }
             return .success
+        }
+        remoteCommandTargets.append((center.changePlaybackPositionCommand, positionTarget))
+    }
+
+    private func performRemoteCommand(_ action: @escaping () -> Void) {
+        if Thread.isMainThread {
+            action()
+        } else {
+            DispatchQueue.main.sync(execute: action)
         }
     }
 }

@@ -4,6 +4,7 @@ const path = require('path');
 const ts = require('typescript');
 
 const sourcePath = path.join(__dirname, '..', 'downloadMetadata.ts');
+const appSource = fs.readFileSync(path.join(__dirname, '..', 'App.tsx'), 'utf8');
 const source = fs.readFileSync(sourcePath, 'utf8');
 const compiled = ts.transpileModule(source, {
   compilerOptions: {
@@ -35,19 +36,39 @@ assert.strictEqual(
   'O download não pode iniciar enquanto as capas estão sendo buscadas'
 );
 assert.strictEqual(
-  canStartDownload(parsed, 'https://youtube.com/watch?v=1', null, false),
-  true,
-  'O download deve ser liberado quando os dados estiverem prontos'
+  canStartDownload(parsed, 'https://youtube.com/watch?v=1', null, false, null),
+  false,
+  'O download deve aguardar uma escolha explícita de capa'
 );
 assert.strictEqual(
   pickArtworkUrl(null, candidates),
-  candidates[0].artworkUrl,
-  'A primeira capa exibida deve ser aplicada mesmo sem um segundo toque'
+  undefined,
+  'Nenhuma capa deve ser aplicada silenciosamente'
 );
 assert.strictEqual(
   pickArtworkUrl('https://example.com/escolhida.jpg', candidates),
   'https://example.com/escolhida.jpg',
   'Uma escolha explícita deve prevalecer sobre a primeira capa'
+);
+assert.strictEqual(
+  canStartDownload(
+    parsed,
+    'https://youtube.com/watch?v=1',
+    null,
+    false,
+    'https://example.com/escolhida.jpg'
+  ),
+  true,
+  'O download deve ser liberado depois que a capa for escolhida'
+);
+
+assert(
+  appSource.includes('visible={nameEditorOpen}') && appSource.includes('Editar título e artista'),
+  'A edição de Título - Artista deve acontecer em um modal separado'
+);
+assert(
+  appSource.includes('Toque em uma capa para liberar o download.'),
+  'A tela deve explicar que a escolha explícita da capa é obrigatória'
 );
 
 console.log('Seleção de capa e bloqueio do download validados.');

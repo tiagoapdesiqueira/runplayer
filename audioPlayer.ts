@@ -23,6 +23,7 @@ export const AudioPlayer = {
 
   setRepeatMode: async (mode: RepeatModeValue): Promise<void> => {
     currentRepeatMode = mode;
+    await RunplayerAudio.setRepeatMode(mode);
   },
 
   getRepeatMode: (): RepeatModeValue => currentRepeatMode,

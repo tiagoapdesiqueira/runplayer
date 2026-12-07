@@ -48,6 +48,8 @@ import {
   useAudioEvents,
   useAudioProgress,
 } from './audioPlayer';
+import { buildShuffledQueue } from './playbackOrder';
+import { repairArtworkReference } from './artworkStorage';
 
 import { readId3, Metadata } from './metadata';
 import {
@@ -877,6 +879,10 @@ function DownloadSheet({
   const [fileName, setFileName] = useState('');
   const [artworks, setArtworks] = useState<ArtworkCandidate[]>([]);
   const [selectedArtwork, setSelectedArtwork] = useState<string | null>(null);
+  const [sourceArtwork, setSourceArtwork] = useState<ArtworkCandidate | null>(null);
+  const [nameEditorOpen, setNameEditorOpen] = useState(false);
+  const [nameDraft, setNameDraft] = useState('');
+  const [nameEditorError, setNameEditorError] = useState('');
   const [artworkBusy, setArtworkBusy] = useState(false);
   const [status, setStatus] = useState<ExtractorStatus | null>(null);
   const [busy, setBusy] = useState<'info' | 'download' | 'update' | null>(null);
@@ -885,12 +891,11 @@ function DownloadSheet({
   const [error, setError] = useState('');
   const artworkRequestRef = useRef(0);
   const artworkBusyRef = useRef(false);
-  const artworkQueryRef = useRef('');
   const downloadScrollRef = useRef<ScrollView>(null);
   const revealArtworkRef = useRef(false);
 
   const parsed = useMemo(() => parseDownloadName(fileName), [fileName]);
-  const downloadReady = canStartDownload(parsed, url, busy, artworkBusy);
+  const downloadReady = canStartDownload(parsed, url, busy, artworkBusy, selectedArtwork);
 
   useEffect(() => {
     if (!visible) return;
@@ -905,13 +910,16 @@ function DownloadSheet({
   const clearArtwork = useCallback(() => {
     artworkRequestRef.current += 1;
     artworkBusyRef.current = false;
-    artworkQueryRef.current = '';
     setArtworkBusy(false);
     setArtworks([]);
     setSelectedArtwork(null);
   }, []);
 
-  const findArtwork = useCallback(async (name = fileName, reveal = false) => {
+  const findArtwork = useCallback(async (
+    name = fileName,
+    reveal = false,
+    preferredArtwork: ArtworkCandidate | null = sourceArtwork
+  ) => {
     const requestID = artworkRequestRef.current + 1;
     artworkRequestRef.current = requestID;
     const fields = parseDownloadName(name);
@@ -923,28 +931,34 @@ function DownloadSheet({
       return [];
     }
     artworkBusyRef.current = true;
-    artworkQueryRef.current = name;
     setArtworkBusy(true);
     try {
-      const found = await searchArtwork(fields);
+      const searched = await searchArtwork(fields);
+      const found = preferredArtwork
+        ? [
+            preferredArtwork,
+            ...searched.filter((item) => item.artworkUrl !== preferredArtwork.artworkUrl),
+          ]
+        : searched;
       if (artworkRequestRef.current !== requestID) return [];
       revealArtworkRef.current = reveal && found.length > 0;
       setArtworks(found);
-      setSelectedArtwork(found[0]?.artworkUrl ?? null);
+      setSelectedArtwork(null);
       return found;
     } catch {
       if (artworkRequestRef.current !== requestID) return [];
-      artworkQueryRef.current = '';
-      setArtworks([]);
+      const fallback = preferredArtwork ? [preferredArtwork] : [];
+      revealArtworkRef.current = reveal && fallback.length > 0;
+      setArtworks(fallback);
       setSelectedArtwork(null);
-      return [];
+      return fallback;
     } finally {
       if (artworkRequestRef.current === requestID) {
         artworkBusyRef.current = false;
         setArtworkBusy(false);
       }
     }
-  }, [fileName]);
+  }, [fileName, sourceArtwork]);
 
   const handleInspect = async () => {
     const clean = normalizeYouTubeUrl(url);
@@ -956,8 +970,18 @@ function DownloadSheet({
     try {
       const info = await YouTubeDownloader.inspect(clean);
       const suggestion = suggestedDownloadName(info);
+      const youtubeArtwork = info.thumbnail
+        ? {
+            id: `youtube:${info.thumbnail}`,
+            title: suggestion,
+            artist: 'YouTube',
+            thumbnailUrl: info.thumbnail,
+            artworkUrl: info.thumbnail,
+          }
+        : null;
       setFileName(suggestion);
-      await findArtwork(suggestion, true);
+      setSourceArtwork(youtubeArtwork);
+      await findArtwork(suggestion, true, youtubeArtwork);
       setStatus(await YouTubeDownloader.getExtractorStatus());
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Não foi possível obter a música.');
@@ -979,7 +1003,13 @@ function DownloadSheet({
   };
 
   const handleDownload = async () => {
-    if (!parsed || !canStartDownload(parsed, url, busy, artworkBusyRef.current)) return;
+    if (!parsed || !canStartDownload(
+      parsed,
+      url,
+      busy,
+      artworkBusyRef.current,
+      selectedArtwork
+    )) return;
     Keyboard.dismiss();
     setBusy('download');
     setError('');
@@ -999,6 +1029,7 @@ function DownloadSheet({
       setFileName('');
       setArtworks([]);
       setSelectedArtwork(null);
+      setSourceArtwork(null);
       setProgress(0);
       onClose();
       Alert.alert('Download concluído', `${result.title} foi adicionada à biblioteca.`);
@@ -1009,8 +1040,29 @@ function DownloadSheet({
     }
   };
 
+  const openNameEditor = () => {
+    if (!fileName || busy) return;
+    setNameDraft(fileName);
+    setNameEditorError('');
+    setNameEditorOpen(true);
+  };
+
+  const confirmNameEdit = async () => {
+    const cleanName = nameDraft.trim();
+    if (!parseDownloadName(cleanName)) {
+      setNameEditorError('Use o formato: Título - Artista');
+      return;
+    }
+    Keyboard.dismiss();
+    setNameEditorOpen(false);
+    setFileName(cleanName);
+    clearArtwork();
+    await findArtwork(cleanName, true, sourceArtwork);
+  };
+
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <>
+      <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -1042,6 +1094,7 @@ function DownloadSheet({
                   onChangeText={(value) => {
                     setUrl(value);
                     setFileName('');
+                    setSourceArtwork(null);
                     clearArtwork();
                     setError('');
                   }}
@@ -1069,26 +1122,24 @@ function DownloadSheet({
               </View>
 
               <Text style={styles.downloadLabel}>Nome do arquivo</Text>
-              <TextInput
-                value={fileName}
-                onChangeText={(value) => {
-                  setFileName(value);
-                  clearArtwork();
-                }}
-                onEndEditing={() => {
-                  Keyboard.dismiss();
-                  if (fileName !== artworkQueryRef.current) findArtwork(fileName, true);
-                }}
-                returnKeyType="done"
-                placeholder="Título - Artista"
-                placeholderTextColor={theme.textMuted}
-                editable={!busy}
-                style={styles.downloadInput}
-              />
-              <Text style={[styles.downloadHint, !parsed && fileName ? { color: theme.accent } : null]}>
-                {fileName && !parsed
-                  ? 'Use o formato: Título - Artista'
-                  : 'As tags e o nome serão salvos como Título - Artista.'}
+              <Pressable
+                onPress={openNameEditor}
+                disabled={!fileName || !!busy}
+                style={({ pressed }) => [
+                  styles.downloadNameCard,
+                  pressed && fileName && !busy ? { opacity: 0.7 } : null,
+                ]}
+              >
+                <Text
+                  numberOfLines={2}
+                  style={[styles.downloadNameText, !fileName && { color: theme.textMuted }]}
+                >
+                  {fileName || 'Busque o link para obter Título - Artista'}
+                </Text>
+                {fileName ? <Text style={styles.downloadNameEdit}>Editar</Text> : null}
+              </Pressable>
+              <Text style={styles.downloadHint}>
+                As tags e o nome serão salvos como Título - Artista.
               </Text>
 
               {artworkBusy ? (
@@ -1111,13 +1162,13 @@ function DownloadSheet({
                 >
                   <View style={styles.downloadCoverHeader}>
                     <Text style={styles.downloadLabel}>Capa</Text>
-                    <Pressable onPress={() => findArtwork()} disabled={!!busy || artworkBusy}>
+                    <Pressable onPress={() => findArtwork(fileName, true)} disabled={!!busy || artworkBusy}>
                       <Text style={styles.downloadLink}>Buscar novamente</Text>
                     </Pressable>
                   </View>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false}>
                     {artworks.map((item) => {
-                      const selected = pickArtworkUrl(selectedArtwork, artworks) === item.artworkUrl;
+                      const selected = selectedArtwork === item.artworkUrl;
                       return (
                         <Pressable
                           key={item.id}
@@ -1134,6 +1185,11 @@ function DownloadSheet({
                       );
                     })}
                   </ScrollView>
+                  {!selectedArtwork ? (
+                    <Text style={styles.downloadCoverChoiceHint}>
+                      Toque em uma capa para liberar o download.
+                    </Text>
+                  ) : null}
                 </View>
               ) : null}
 
@@ -1186,7 +1242,58 @@ function DownloadSheet({
           </Pressable>
         </Pressable>
       </KeyboardAvoidingView>
-    </Modal>
+      </Modal>
+
+      <Modal
+        visible={nameEditorOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setNameEditorOpen(false)}
+      >
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <Pressable style={styles.nameEditorBackdrop} onPress={Keyboard.dismiss}>
+            <Pressable style={styles.nameEditorCard} onPress={() => {}}>
+              <Text style={styles.nameEditorTitle}>Editar título e artista</Text>
+              <Text style={styles.nameEditorHint}>Use o formato Título - Artista</Text>
+              <TextInput
+                value={nameDraft}
+                onChangeText={(value) => {
+                  setNameDraft(value);
+                  setNameEditorError('');
+                }}
+                autoFocus
+                selectTextOnFocus
+                returnKeyType="done"
+                onSubmitEditing={confirmNameEdit}
+                placeholder="Título - Artista"
+                placeholderTextColor={theme.textMuted}
+                style={styles.downloadInput}
+              />
+              {nameEditorError ? (
+                <Text style={styles.downloadError}>{nameEditorError}</Text>
+              ) : null}
+              <View style={styles.nameEditorActions}>
+                <Pressable
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    setNameEditorOpen(false);
+                  }}
+                  style={styles.nameEditorCancel}
+                >
+                  <Text style={styles.nameEditorCancelText}>Cancelar</Text>
+                </Pressable>
+                <Pressable onPress={confirmNameEdit} style={styles.nameEditorConfirm}>
+                  <Text style={styles.downloadPrimaryText}>Confirmar</Text>
+                </Pressable>
+              </View>
+            </Pressable>
+          </Pressable>
+        </KeyboardAvoidingView>
+      </Modal>
+    </>
   );
 }
 
@@ -1760,6 +1867,7 @@ export default function App() {
         title: result.title,
         artist: result.artist,
         artworkUri: result.artworkUri,
+        artworkFileName: result.artworkFileName,
         durationSec: result.duration,
       };
       metaCacheRef.current[result.id] = meta;
@@ -1808,23 +1916,24 @@ export default function App() {
       setReady(true);
       const cache = await loadMetaCache();
       let cacheDirty = false;
+      const embeddedRefreshIds = new Set<string>();
       for (const id of Object.keys(cache)) {
-        const uri = cache[id]?.artworkUri;
-        if (!uri) continue;
+        const repaired = await repairArtworkReference(cache[id]);
+        cache[id] = repaired.metadata;
+        if (repaired.changed) cacheDirty = true;
+        if (repaired.needsEmbeddedRefresh) embeddedRefreshIds.add(id);
+      }
+      const list = await listMp3s();
+      for (const file of list) {
+        if (!embeddedRefreshIds.has(file.id)) continue;
         try {
-          const info = await FileSystem.getInfoAsync(uri);
-          if (!info.exists) {
-            delete cache[id];
-            cacheDirty = true;
-          }
-        } catch {
-          delete cache[id];
+          const recovered = await readId3(file.uri, file.id);
+          cache[file.id] = { ...cache[file.id], ...recovered };
           cacheDirty = true;
-        }
+        } catch {}
       }
       metaCacheRef.current = cache;
       if (cacheDirty) saveMetaCache(cache).catch(() => {});
-      const list = await listMp3s();
       const enriched: Enriched[] = list.map((f) =>
         cache[f.id] ? { ...f, meta: cache[f.id] } : f
       );
@@ -2051,6 +2160,10 @@ export default function App() {
           ? list.findIndex((track) => track.id === activeId)
           : -1;
         if (currentQueueIndex >= 0) {
+          if (currentQueueIndex === list.length - 1 && repeatMode === RepeatMode.Off) {
+            await AudioPlayer.pause();
+            return;
+          }
           const nextIndex = (currentQueueIndex + 1) % list.length;
           await buildQueue(list, nextIndex);
           await AudioPlayer.play();
@@ -2075,23 +2188,24 @@ export default function App() {
     const list = songsForContext(context);
     if (list.length === 0) return;
     hapMedium();
+    const wasPlaying = playingRef.current;
+    const position = AudioPlayer.getPosition();
+    const nativeTrack = currentId ? null : await AudioPlayer.getActiveTrack();
+    const activeId = currentId ?? nativeTrack?.id;
     if (shuffleOn) {
       // disable shuffle: restore original order
       setShuffleOn(false);
-      const cur = currentId;
-      const idx = cur ? list.findIndex((f) => f.id === cur) : 0;
+      const idx = activeId ? list.findIndex((f) => f.id === activeId) : 0;
       await buildQueue(list, Math.max(0, idx));
-      if (playingRef.current) await AudioPlayer.play();
+      if (position > 0) await AudioPlayer.seekTo(position);
+      if (wasPlaying) await AudioPlayer.play();
       return;
     }
-    const shuffled = [...list];
-    for (let i = shuffled.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-    }
+    const shuffled = buildShuffledQueue(list, activeId);
     setShuffleOn(true);
     await buildQueue(shuffled, 0);
-    await AudioPlayer.play();
+    if (position > 0 && activeId) await AudioPlayer.seekTo(position);
+    if (wasPlaying) await AudioPlayer.play();
   };
 
   const cycleRepeat = async () => {
@@ -3818,6 +3932,81 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
   },
+  downloadNameCard: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.md,
+    backgroundColor: theme.surface,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  downloadNameText: {
+    flex: 1,
+    color: theme.text,
+    fontFamily: ff,
+    fontSize: font.body,
+  },
+  downloadNameEdit: {
+    color: theme.accent,
+    fontFamily: ff,
+    fontSize: font.caption,
+    fontWeight: weight.semibold,
+  },
+  nameEditorBackdrop: {
+    flex: 1,
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.72)',
+    padding: spacing.xl,
+  },
+  nameEditorCard: {
+    backgroundColor: theme.surfaceHigh,
+    borderRadius: radius.lg,
+    padding: spacing.lg,
+  },
+  nameEditorTitle: {
+    color: theme.text,
+    fontFamily: ff,
+    fontSize: font.title3,
+    fontWeight: weight.semibold,
+  },
+  nameEditorHint: {
+    color: theme.textMuted,
+    fontFamily: ff,
+    fontSize: font.small,
+    marginTop: spacing.xs,
+    marginBottom: spacing.md,
+  },
+  nameEditorActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: spacing.sm,
+    marginTop: spacing.lg,
+  },
+  nameEditorCancel: {
+    minHeight: 42,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.surface,
+  },
+  nameEditorCancelText: {
+    color: theme.textSoft,
+    fontFamily: ff,
+    fontSize: font.button,
+    fontWeight: weight.semibold,
+  },
+  nameEditorConfirm: {
+    minHeight: 42,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: theme.accent,
+  },
   downloadSmallBtn: {
     height: 44,
     minWidth: 76,
@@ -3885,6 +4074,12 @@ const styles = StyleSheet.create({
     backgroundColor: theme.accent,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  downloadCoverChoiceHint: {
+    color: theme.textMuted,
+    fontFamily: ff,
+    fontSize: font.tiny,
+    marginTop: spacing.sm,
   },
   extractorRow: {
     flexDirection: 'row',
