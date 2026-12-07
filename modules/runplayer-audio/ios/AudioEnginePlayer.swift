@@ -212,12 +212,15 @@ final class AudioEnginePlayer {
             activeIndex = -1
             fileA = nil; fileB = nil
             stopNode(nodeA); stopNode(nodeB)
+            _isPlaying = false
+            updateRemoteCommandAvailability()
             return
         }
         activeIndex = idx
         loadTrack(at: idx, into: activeSlot)
         pausedPosition = 0
         seekOffset = 0
+        updateRemoteCommandAvailability()
         emitTrackChange()
     }
 
@@ -356,6 +359,7 @@ final class AudioEnginePlayer {
         playAnchorHostTime = CACurrentMediaTime()
         seekOffset = pausedPosition
         _isPlaying = true
+        updateRemoteCommandAvailability()
         delegate?.playerDidChangeState(isPlaying: true)
         startPositionTimer()
         pushNowPlaying()
@@ -372,6 +376,7 @@ final class AudioEnginePlayer {
         pausedPosition = currentPosition
         currentNode.pause()
         _isPlaying = false
+        updateRemoteCommandAvailability()
         delegate?.playerDidChangeState(isPlaying: false)
         stopPositionTimer()
         pushNowPlaying()
@@ -473,6 +478,7 @@ final class AudioEnginePlayer {
         pausedPosition = currentDuration
         seekOffset = pausedPosition
         _isPlaying = false
+        updateRemoteCommandAvailability()
         delegate?.playerDidChangeState(isPlaying: false)
         stopPositionTimer()
         pushNowPlaying()
@@ -702,13 +708,6 @@ final class AudioEnginePlayer {
 
     private func setupRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
-        center.playCommand.isEnabled = true
-        center.pauseCommand.isEnabled = true
-        center.nextTrackCommand.isEnabled = true
-        center.previousTrackCommand.isEnabled = true
-        center.changePlaybackPositionCommand.isEnabled = true
-
-        center.togglePlayPauseCommand.isEnabled = true
 
         let playTarget = center.playCommand.addTarget { [weak self] _ in
             guard let self = self else { return .noSuchContent }
@@ -723,8 +722,16 @@ final class AudioEnginePlayer {
         let pauseTarget = center.pauseCommand.addTarget { [weak self] _ in
             guard let self = self else { return .noSuchContent }
             self.performRemoteCommand(named: "pause") {
-                self.pause()
-                self.delegate?.playerRemoteCommand("pause")
+                // Some EarPods send a second pause command for the centre
+                // button even though Now Playing already reports rate zero.
+                // In that state this is the user's toggle-to-resume click.
+                if self._isPlaying {
+                    self.pause()
+                    self.delegate?.playerRemoteCommand("pause")
+                } else {
+                    self.play()
+                    self.delegate?.playerRemoteCommand("play")
+                }
             }
             return .success
         }
@@ -776,6 +783,18 @@ final class AudioEnginePlayer {
             return .success
         }
         remoteCommandTargets.append((center.changePlaybackPositionCommand, positionTarget))
+        updateRemoteCommandAvailability()
+    }
+
+    private func updateRemoteCommandAvailability() {
+        let center = MPRemoteCommandCenter.shared()
+        let hasTrack = activeIndex >= 0 && activeIndex < queue.count
+        center.playCommand.isEnabled = hasTrack && !_isPlaying
+        center.pauseCommand.isEnabled = hasTrack && _isPlaying
+        center.togglePlayPauseCommand.isEnabled = hasTrack
+        center.nextTrackCommand.isEnabled = hasTrack
+        center.previousTrackCommand.isEnabled = hasTrack
+        center.changePlaybackPositionCommand.isEnabled = hasTrack
     }
 
     private func performRemoteCommand(

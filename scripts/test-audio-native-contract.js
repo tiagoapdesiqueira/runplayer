@@ -41,5 +41,19 @@ assert(
     /Function\("getRemoteCommandDiagnostics"\)/.test(moduleSource),
   'O diagnóstico precisa registrar o comando físico recebido e o estado resultante'
 );
+const pauseHandler = engine.match(
+  /let pauseTarget[\s\S]*?remoteCommandTargets\.append\(\(center\.pauseCommand, pauseTarget\)\)/
+);
+assert(pauseHandler, 'Não foi possível localizar o handler remoto de pausa');
+assert(
+  /if self\._isPlaying[\s\S]*?self\.pause\(\)[\s\S]*?else[\s\S]*?self\.play\(\)/.test(
+    pauseHandler[0]
+  ),
+  'Um segundo pause dos EarPods, quando já pausado, precisa retomar a reprodução'
+);
+assert(
+  /updateRemoteCommandAvailability/.test(engine),
+  'Play e pause remotos precisam refletir o estado atual do player'
+);
 
 console.log('Contrato nativo de interrupções, EarPods e repetição validado.');
