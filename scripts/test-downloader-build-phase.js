@@ -47,9 +47,14 @@ const copyPackages = lines.indexOf(
   'ditto "$PY_ROOT/Resources/app_packages" "$CODESIGNING_FOLDER_PATH/app_packages"'
 );
 const install = lines.indexOf('install_python "$PY_XCFRAMEWORK" app app_packages');
+const adHocIdentity = lines.indexOf(
+  'if [ -z "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]; then EXPANDED_CODE_SIGN_IDENTITY="-"; fi'
+);
 
 assert(copyApp >= 0, 'Os módulos próprios do app não são copiados');
 assert(copyPackages >= 0, 'Os pacotes do yt-dlp não são copiados');
+assert(adHocIdentity >= 0, 'Builds sem certificado precisam assinar frameworks internos de forma ad-hoc');
 assert(install > copyApp && install > copyPackages, 'install_python deve rodar após copiar os recursos');
+assert(install > adHocIdentity, 'A identidade ad-hoc deve ser definida antes de install_python');
 
 console.log('Build phase do Python validada.');

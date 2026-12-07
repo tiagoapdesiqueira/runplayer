@@ -24,6 +24,7 @@ module.exports = function withRunplayerDownloader(config) {
       'ditto "$PY_ROOT/Resources/app" "$CODESIGNING_FOLDER_PATH/app"',
       'mkdir -p "$CODESIGNING_FOLDER_PATH/app_packages"',
       'ditto "$PY_ROOT/Resources/app_packages" "$CODESIGNING_FOLDER_PATH/app_packages"',
+      'if [ -z "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]; then EXPANDED_CODE_SIGN_IDENTITY="-"; fi',
       'install_python "$PY_XCFRAMEWORK" app app_packages',
     ].join('\n');
 
