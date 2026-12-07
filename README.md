@@ -1,6 +1,6 @@
 # RunPlayer
 
-Reprodutor de MP3/M4A minimalista para iPhone, pensado para corrida. Tema escuro, botões grandes, áudio em segundo plano e controles na tela de bloqueio e nos fones.
+Reprodutor de MP3/M4A minimalista para iPhone, focado em organizar e ouvir sua biblioteca de música. Tema escuro, áudio em segundo plano e controles na tela de bloqueio e nos fones.
 
 Compilado 100% grátis sem Mac, instalado no iPhone via AltStore com Apple ID gratuito.
 

@@ -71,43 +71,6 @@
       font-size: 18px;
     }
 
-    /* Tool row (workout) */
-    .tool-row { padding: 0 20px 12px; }
-    .pill {
-      display: inline-flex; align-items: center; gap: 4px;
-      background: var(--accent-soft);
-      padding: 7px 12px;
-      border-radius: 999px;
-      color: var(--accent);
-      font-size: 13px; font-weight: 600;
-    }
-    .workout-card {
-      display: flex; align-items: center;
-      background: var(--surface);
-      padding: 12px;
-      border-radius: 10px;
-      gap: 12px;
-    }
-    .live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
-    .workout-stats {
-      flex: 1;
-      display: flex; align-items: center;
-    }
-    .workout-stat {
-      display: flex; align-items: baseline; gap: 3px;
-    }
-    .workout-stat .val {
-      color: var(--text); font-size: 15px; font-weight: 600;
-      font-variant-numeric: tabular-nums;
-    }
-    .workout-stat .unit {
-      color: var(--muted); font-size: 11px; font-weight: 500;
-    }
-    .workout-stats .divider {
-      width: 1px; height: 10px; background: var(--divider);
-      margin: 0 12px;
-    }
-
     /* Segmented tabs */
     .seg-wrap { padding: 0 20px 8px; }
     .seg {
@@ -369,12 +332,6 @@
             <ion-icon name="refresh"></ion-icon>
           </div>
         </div>
-        <div class="tool-row">
-          <div class="pill">
-            <ion-icon name="walk" style="font-size:16px"></ion-icon>
-            <span>Iniciar treino</span>
-          </div>
-        </div>
         <div class="seg-wrap">
           <div class="seg">
             <div class="seg-indicator"></div>
@@ -483,28 +440,6 @@
             <ion-icon name="refresh"></ion-icon>
           </div>
         </div>
-        <div class="tool-row">
-          <div class="workout-card">
-            <div class="live-dot"></div>
-            <div class="workout-stats">
-              <div class="workout-stat">
-                <span class="val">1,23</span>
-                <span class="unit">km</span>
-              </div>
-              <div class="divider"></div>
-              <div class="workout-stat">
-                <span class="val">5:34</span>
-                <span class="unit">/km</span>
-              </div>
-              <div class="divider"></div>
-              <div class="workout-stat">
-                <span class="val">162</span>
-                <span class="unit">bpm</span>
-              </div>
-            </div>
-            <ion-icon name="stop" style="font-size:14px; color: var(--accent)"></ion-icon>
-          </div>
-        </div>
         <div class="seg-wrap">
           <div class="seg">
             <div class="seg-indicator right"></div>
@@ -522,7 +457,7 @@
               <ion-icon name="musical-notes" style="font-size:20px; color: var(--accent)"></ion-icon>
             </div>
             <div class="row-text">
-              <div class="row-title">Corrida intensa</div>
+              <div class="row-title">Favoritas</div>
               <div class="row-artist">14 músicas</div>
             </div>
             <ion-icon class="chevron" name="chevron-forward"></ion-icon>
@@ -568,7 +503,7 @@
           </div>
         </div>
       </div>
-      <p class="caption">2. Playlists (com treino rolando)</p>
+      <p class="caption">2. Playlists</p>
     </div>
 
     <!-- Screen 3: Now Playing -->
@@ -652,12 +587,6 @@
             <ion-icon name="refresh"></ion-icon>
           </div>
         </div>
-        <div class="tool-row">
-          <div class="pill">
-            <ion-icon name="walk" style="font-size:16px"></ion-icon>
-            <span>Iniciar treino</span>
-          </div>
-        </div>
         <div class="seg-wrap">
           <div class="seg">
             <div class="seg-indicator"></div>
@@ -707,7 +636,7 @@
                 <ion-icon name="musical-notes"></ion-icon>
               </div>
               <div style="flex:1">
-                <div class="sheet-item-text">Corrida intensa</div>
+                <div class="sheet-item-text">Favoritas</div>
                 <div class="sheet-item-sub">14 músicas</div>
               </div>
             </div>

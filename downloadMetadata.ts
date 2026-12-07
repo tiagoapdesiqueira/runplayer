@@ -13,6 +13,22 @@ export type ArtworkCandidate = {
   artworkUrl: string;
 };
 
+export function canStartDownload(
+  parsed: ParsedDownloadName | null,
+  url: string,
+  busy: string | null,
+  artworkBusy: boolean
+): boolean {
+  return !!parsed && !!url.trim() && !busy && !artworkBusy;
+}
+
+export function pickArtworkUrl(
+  selectedArtwork: string | null,
+  artworks: Array<Pick<ArtworkCandidate, 'artworkUrl'>>
+): string | undefined {
+  return selectedArtwork ?? artworks[0]?.artworkUrl;
+}
+
 const FEATURE_RE = /\s+(?:ft\.|feat\.)\s+/i;
 const INVALID_FILE_CHARS = /[\\/:*?"<>|\u0000-\u001f]/g;
 
@@ -105,4 +121,3 @@ export async function searchArtwork(
   }
   return results;
 }
-

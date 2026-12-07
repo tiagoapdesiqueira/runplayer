@@ -373,7 +373,7 @@ public final class RunplayerDownloaderModule: Module {
     }
 
     private func download(_ options: DownloadRequest) async throws -> [String: Any] {
-        emitProgress(0.02, "Localizando o áudio…")
+        emitProgress(0.03, "Localizando o áudio…")
         let resolved = try await ExtractorRuntime.shared.resolve(options.url)
         guard let media = resolved.media, let mediaURL = URL(string: media.url) else {
             throw DownloaderFailure.message("Endereço do áudio inválido")
@@ -382,15 +382,17 @@ public final class RunplayerDownloaderModule: Module {
         var urlRequest = URLRequest(url: mediaURL)
         media.headers.forEach { urlRequest.setValue($1, forHTTPHeaderField: $0) }
         let delegate = FileDownloadDelegate(expectedSize: media.filesize) { [weak self] progress in
-            self?.emitProgress(0.08 + progress * 0.72, "Baixando áudio…")
+            self?.emitProgress(0.08 + progress * 0.68, "Baixando áudio…")
         }
         let rawAudio = try await delegate.start(urlRequest)
         defer { try? FileManager.default.removeItem(at: rawAudio) }
 
-        emitProgress(0.82, "Preparando capa e tags…")
+        emitProgress(0.78, "Áudio baixado. Buscando capa…")
         let artwork = try? await fetchArtwork(options.artworkUrl ?? resolved.thumbnail)
+        emitProgress(0.84, "Salvando capa…")
         let artworkURI = try saveArtwork(artwork, key: options.fileBase)
         let destination = try uniqueDestination(for: options.fileBase)
+        emitProgress(0.88, "Aplicando tags ao arquivo…")
         do {
             try await exportTaggedAudio(
                 source: rawAudio,
@@ -405,6 +407,7 @@ public final class RunplayerDownloaderModule: Module {
             try FileManager.default.copyItem(at: rawAudio, to: destination)
         }
 
+        emitProgress(0.97, "Adicionando à biblioteca…")
         emitProgress(1, "Concluído")
         var result: [String: Any] = [
             "id": destination.lastPathComponent,

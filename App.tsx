@@ -5,6 +5,7 @@ import {
   Dimensions,
   FlatList,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -50,14 +51,12 @@ import {
 
 import { readId3, Metadata } from './metadata';
 import {
-  hasSeededWorkouts,
   loadCrossfadeEnabled,
   loadCrossfadeSeconds,
   loadGroupByArtist,
   loadMetaCache,
   loadRecentlyPlayed,
   loadResume,
-  markWorkoutsSeeded,
   pushRecentlyPlayed,
   saveCrossfadeEnabled,
   saveCrossfadeSeconds,
@@ -96,25 +95,12 @@ import {
   resetVolumeState,
   setTargetVolume,
 } from './volume';
-import { startAutoPause, stopAutoPause } from './autoPause';
-import {
-  announceWorkoutEnd,
-  startWorkout,
-  stopWorkout,
-  WorkoutStats,
-} from './workout';
-import {
-  addWorkout,
-  deleteWorkout,
-  loadWorkouts,
-  seedFakeWorkouts,
-  WorkoutEntry,
-} from './workoutHistory';
-import { requestHeartRateAuth } from './healthkit';
 import {
   ArtworkCandidate,
+  canStartDownload,
   normalizeYouTubeUrl,
   parseDownloadName,
+  pickArtworkUrl,
   searchArtwork,
   suggestedDownloadName,
 } from './downloadMetadata';
@@ -193,19 +179,6 @@ function fmt(sec: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
-function fmtKm(m: number): string {
-  const km = m / 1000;
-  if (km < 10) return km.toFixed(2).replace('.', ',');
-  return km.toFixed(1).replace('.', ',');
-}
-
-function fmtPace(secPerKm: number): string {
-  if (!isFinite(secPerKm) || secPerKm <= 0) return '--:--';
-  const m = Math.floor(secPerKm / 60);
-  const s = Math.floor(secPerKm % 60);
-  return `${m}:${s.toString().padStart(2, '0')}`;
-}
-
 function fmtTotalDuration(secs: number): string {
   if (!isFinite(secs) || secs <= 0) return '';
   const h = Math.floor(secs / 3600);
@@ -220,39 +193,6 @@ function sumDuration(list: Enriched[]): number {
     if (f.meta?.durationSec) sum += f.meta.durationSec;
   }
   return sum;
-}
-
-function fmtWorkoutDate(ts: number): string {
-  const d = new Date(ts);
-  const today = new Date();
-  const yesterday = new Date(today);
-  yesterday.setDate(today.getDate() - 1);
-  const sameDay = (a: Date, b: Date) =>
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate();
-  if (sameDay(d, today)) return 'Hoje';
-  if (sameDay(d, yesterday)) return 'Ontem';
-  return d.toLocaleDateString('pt-BR', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  });
-}
-
-function fmtWorkoutTime(ts: number): string {
-  const d = new Date(ts);
-  return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-}
-
-function fmtWorkoutDuration(startMs: number, endMs: number): string {
-  const secs = Math.max(0, (endMs - startMs) / 1000);
-  const h = Math.floor(secs / 3600);
-  const m = Math.floor((secs % 3600) / 60);
-  const s = Math.floor(secs % 60);
-  if (h > 0) return `${h}h ${m}min`;
-  if (m > 0) return `${m}min ${s}s`;
-  return `${s}s`;
 }
 
 function groupByArtistSections(list: Enriched[]) {
@@ -937,13 +877,20 @@ function DownloadSheet({
   const [fileName, setFileName] = useState('');
   const [artworks, setArtworks] = useState<ArtworkCandidate[]>([]);
   const [selectedArtwork, setSelectedArtwork] = useState<string | null>(null);
+  const [artworkBusy, setArtworkBusy] = useState(false);
   const [status, setStatus] = useState<ExtractorStatus | null>(null);
   const [busy, setBusy] = useState<'info' | 'download' | 'update' | null>(null);
   const [progress, setProgress] = useState(0);
   const [progressMessage, setProgressMessage] = useState('');
   const [error, setError] = useState('');
+  const artworkRequestRef = useRef(0);
+  const artworkBusyRef = useRef(false);
+  const artworkQueryRef = useRef('');
+  const downloadScrollRef = useRef<ScrollView>(null);
+  const revealArtworkRef = useRef(false);
 
   const parsed = useMemo(() => parseDownloadName(fileName), [fileName]);
+  const downloadReady = canStartDownload(parsed, url, busy, artworkBusy);
 
   useEffect(() => {
     if (!visible) return;
@@ -955,20 +902,47 @@ function DownloadSheet({
     return () => subscription.remove();
   }, [visible]);
 
-  const findArtwork = useCallback(async (name = fileName) => {
+  const clearArtwork = useCallback(() => {
+    artworkRequestRef.current += 1;
+    artworkBusyRef.current = false;
+    artworkQueryRef.current = '';
+    setArtworkBusy(false);
+    setArtworks([]);
+    setSelectedArtwork(null);
+  }, []);
+
+  const findArtwork = useCallback(async (name = fileName, reveal = false) => {
+    const requestID = artworkRequestRef.current + 1;
+    artworkRequestRef.current = requestID;
     const fields = parseDownloadName(name);
     if (!fields) {
       setArtworks([]);
       setSelectedArtwork(null);
-      return;
+      artworkBusyRef.current = false;
+      setArtworkBusy(false);
+      return [];
     }
+    artworkBusyRef.current = true;
+    artworkQueryRef.current = name;
+    setArtworkBusy(true);
     try {
       const found = await searchArtwork(fields);
+      if (artworkRequestRef.current !== requestID) return [];
+      revealArtworkRef.current = reveal && found.length > 0;
       setArtworks(found);
       setSelectedArtwork(found[0]?.artworkUrl ?? null);
+      return found;
     } catch {
+      if (artworkRequestRef.current !== requestID) return [];
+      artworkQueryRef.current = '';
       setArtworks([]);
       setSelectedArtwork(null);
+      return [];
+    } finally {
+      if (artworkRequestRef.current === requestID) {
+        artworkBusyRef.current = false;
+        setArtworkBusy(false);
+      }
     }
   }, [fileName]);
 
@@ -978,13 +952,12 @@ function DownloadSheet({
     setBusy('info');
     setError('');
     setUrl(clean);
-    setArtworks([]);
-    setSelectedArtwork(null);
+    clearArtwork();
     try {
       const info = await YouTubeDownloader.inspect(clean);
       const suggestion = suggestedDownloadName(info);
       setFileName(suggestion);
-      await findArtwork(suggestion);
+      await findArtwork(suggestion, true);
       setStatus(await YouTubeDownloader.getExtractorStatus());
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Não foi possível obter a música.');
@@ -1006,7 +979,8 @@ function DownloadSheet({
   };
 
   const handleDownload = async () => {
-    if (!parsed) return;
+    if (!parsed || !canStartDownload(parsed, url, busy, artworkBusyRef.current)) return;
+    Keyboard.dismiss();
     setBusy('download');
     setError('');
     setProgress(0);
@@ -1018,7 +992,7 @@ function DownloadSheet({
         title: parsed.title,
         artist: parsed.artist,
         albumArtist: parsed.albumArtist,
-        artworkUrl: selectedArtwork ?? undefined,
+        artworkUrl: pickArtworkUrl(selectedArtwork, artworks),
       });
       onDownloaded(result);
       setUrl('');
@@ -1055,7 +1029,9 @@ function DownloadSheet({
             </View>
 
             <ScrollView
+              ref={downloadScrollRef}
               keyboardShouldPersistTaps="handled"
+              keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
               showsVerticalScrollIndicator={false}
               contentContainerStyle={{ paddingBottom: spacing.md }}
             >
@@ -1066,8 +1042,7 @@ function DownloadSheet({
                   onChangeText={(value) => {
                     setUrl(value);
                     setFileName('');
-                    setArtworks([]);
-                    setSelectedArtwork(null);
+                    clearArtwork();
                     setError('');
                   }}
                   placeholder="Cole o link aqui"
@@ -1098,10 +1073,13 @@ function DownloadSheet({
                 value={fileName}
                 onChangeText={(value) => {
                   setFileName(value);
-                  setArtworks([]);
-                  setSelectedArtwork(null);
+                  clearArtwork();
                 }}
-                onEndEditing={() => findArtwork()}
+                onEndEditing={() => {
+                  Keyboard.dismiss();
+                  if (fileName !== artworkQueryRef.current) findArtwork(fileName, true);
+                }}
+                returnKeyType="done"
                 placeholder="Título - Artista"
                 placeholderTextColor={theme.textMuted}
                 editable={!busy}
@@ -1113,17 +1091,33 @@ function DownloadSheet({
                   : 'As tags e o nome serão salvos como Título - Artista.'}
               </Text>
 
+              {artworkBusy ? (
+                <View style={styles.downloadArtworkLoading}>
+                  <ActivityIndicator size="small" color={theme.accent} />
+                  <Text style={styles.downloadProgressText}>Buscando capas…</Text>
+                </View>
+              ) : null}
+
               {artworks.length > 0 ? (
-                <>
+                <View
+                  onLayout={(event) => {
+                    if (!revealArtworkRef.current) return;
+                    revealArtworkRef.current = false;
+                    const y = Math.max(0, event.nativeEvent.layout.y - spacing.md);
+                    requestAnimationFrame(() => {
+                      downloadScrollRef.current?.scrollTo({ y, animated: true });
+                    });
+                  }}
+                >
                   <View style={styles.downloadCoverHeader}>
                     <Text style={styles.downloadLabel}>Capa</Text>
-                    <Pressable onPress={() => findArtwork()} disabled={!!busy}>
+                    <Pressable onPress={() => findArtwork()} disabled={!!busy || artworkBusy}>
                       <Text style={styles.downloadLink}>Buscar novamente</Text>
                     </Pressable>
                   </View>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false}>
                     {artworks.map((item) => {
-                      const selected = selectedArtwork === item.artworkUrl;
+                      const selected = pickArtworkUrl(selectedArtwork, artworks) === item.artworkUrl;
                       return (
                         <Pressable
                           key={item.id}
@@ -1140,7 +1134,7 @@ function DownloadSheet({
                       );
                     })}
                   </ScrollView>
-                </>
+                </View>
               ) : null}
 
               <View style={styles.extractorRow}>
@@ -1173,10 +1167,10 @@ function DownloadSheet({
 
               <Pressable
                 onPress={handleDownload}
-                disabled={!parsed || !url.trim() || !!busy}
+                disabled={!downloadReady}
                 style={[
                   styles.downloadPrimaryBtn,
-                  (!parsed || !url.trim() || !!busy) && { opacity: 0.45 },
+                  !downloadReady && { opacity: 0.45 },
                 ]}
               >
                 {busy === 'download' ? (
@@ -1284,99 +1278,6 @@ function SettingsSheet({
               </View>
             ) : null}
           </View>
-        </Pressable>
-      </Pressable>
-    </Modal>
-  );
-}
-
-function HistorySheet({
-  visible,
-  history,
-  onClose,
-  onDelete,
-}: {
-  visible: boolean;
-  history: WorkoutEntry[];
-  onClose: () => void;
-  onDelete: (id: string) => void;
-}) {
-  return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="slide"
-      onRequestClose={onClose}
-    >
-      <Pressable style={styles.sheetBackdrop} onPress={onClose}>
-        <Pressable style={styles.sheet} onPress={() => {}}>
-          <View style={styles.sheetHandle} />
-          <Text style={styles.sheetTitle}>Histórico de treinos</Text>
-          <Text style={styles.sheetSub}>
-            {history.length}{' '}
-            {history.length === 1 ? 'treino registrado' : 'treinos registrados'}
-          </Text>
-          {history.length === 0 ? (
-            <View style={styles.historyEmpty}>
-              <Ionicons
-                name="walk-outline"
-                size={40}
-                color={theme.textDim}
-                style={{ marginBottom: spacing.sm }}
-              />
-              <Text style={styles.historyEmptyText}>
-                Nenhum treino ainda.{'\n'}Comece agora!
-              </Text>
-            </View>
-          ) : (
-            <FlatList
-              data={history}
-              keyExtractor={(e) => e.id}
-              style={{ maxHeight: 480 }}
-              showsVerticalScrollIndicator={false}
-              renderItem={({ item }) => (
-                <View style={styles.historyRow}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.historyDate}>
-                      {fmtWorkoutDate(item.startTime)}{' '}
-                      <Text style={styles.historyTime}>
-                        · {fmtWorkoutTime(item.startTime)}
-                      </Text>
-                    </Text>
-                    <View style={styles.historyStats}>
-                      <Text style={styles.historyStatVal}>
-                        {fmtKm(item.distanceM)}
-                      </Text>
-                      <Text style={styles.historyStatUnit}>km</Text>
-                      <View style={styles.historyDot} />
-                      <Text style={styles.historyStatVal}>
-                        {fmtPace(item.paceSecPerKm)}
-                      </Text>
-                      <Text style={styles.historyStatUnit}>/km</Text>
-                      <View style={styles.historyDot} />
-                      <Text style={styles.historyStatVal}>
-                        {fmtWorkoutDuration(item.startTime, item.endTime)}
-                      </Text>
-                    </View>
-                  </View>
-                  <Pressable
-                    hitSlop={10}
-                    onPress={() => onDelete(item.id)}
-                    style={styles.historyDeleteBtn}
-                  >
-                    <Ionicons
-                      name="trash-outline"
-                      size={18}
-                      color={theme.textMuted}
-                    />
-                  </Pressable>
-                </View>
-              )}
-              ItemSeparatorComponent={() => (
-                <View style={styles.historyDivider} />
-              )}
-            />
-          )}
         </Pressable>
       </Pressable>
     </Modal>
@@ -1726,11 +1627,6 @@ export default function App() {
   const [viewingPlaylistId, setViewingPlaylistId] = useState<string | null>(null);
   const [addTarget, setAddTarget] = useState<Enriched | null>(null);
   const [context, setContext] = useState<Context>({ kind: 'library' });
-  const [workoutActive, setWorkoutActive] = useState(false);
-  const [workoutStats, setWorkoutStats] = useState<WorkoutStats | null>(null);
-  const [workoutStartedAt, setWorkoutStartedAt] = useState<number | null>(null);
-  const [workoutHistory, setWorkoutHistory] = useState<WorkoutEntry[]>([]);
-  const [historyOpen, setHistoryOpen] = useState(false);
   const [shuffleOn, setShuffleOn] = useState(false);
   const [repeatMode, setRepeatMode] = useState<RepeatModeValue>(RepeatMode.Queue);
   const [groupByArtist, setGroupByArtist] = useState(false);
@@ -1761,9 +1657,7 @@ export default function App() {
   const filesByIdRef = useRef<Map<string, Enriched>>(new Map());
   const metaCacheRef = useRef<Record<string, Metadata>>({});
   const cacheSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const autoPausedRef = useRef(false);
   const playingRef = useRef(false);
-  const workoutActiveRef = useRef(false);
   const fadeOutStartedRef = useRef(false);
   const awaitingTrackProgressRef = useRef(false);
 
@@ -1940,8 +1834,6 @@ export default function App() {
       setPlaylists(pls);
       const grouped = await loadGroupByArtist();
       setGroupByArtist(grouped);
-      const hist = await loadWorkouts();
-      setWorkoutHistory(hist);
       const recent = await loadRecentlyPlayed();
       setRecentlyPlayed(recent);
       const cfEnabled = await loadCrossfadeEnabled();
@@ -2053,25 +1945,6 @@ export default function App() {
     playingRef.current = playing;
   }, [playing]);
 
-  useEffect(() => {
-    workoutActiveRef.current = workoutActive;
-  }, [workoutActive]);
-
-  const handleMotionChange = useCallback((moving: boolean) => {
-    if (!workoutActiveRef.current) return;
-    if (!moving) {
-      if (playingRef.current) {
-        AudioPlayer.pause().catch(() => {});
-        autoPausedRef.current = true;
-      }
-    } else {
-      if (autoPausedRef.current && !playingRef.current) {
-        AudioPlayer.play().catch(() => {});
-        autoPausedRef.current = false;
-      }
-    }
-  }, []);
-
   useAudioEvents(
     useCallback(
       (ev: AudioEvent) => {
@@ -2148,7 +2021,6 @@ export default function App() {
   };
 
   const togglePlay = async () => {
-    autoPausedRef.current = false;
     if (!currentId && files.length > 0) {
       await playFromContext({ kind: 'library' }, files[0].id);
       return;
@@ -2630,70 +2502,6 @@ export default function App() {
     Alert.alert(song.meta?.title || song.name, undefined, options);
   };
 
-  const handleStartWorkout = async () => {
-    hapMedium();
-    await requestHeartRateAuth();
-    const okGps = await startWorkout(setWorkoutStats);
-    if (!okGps) {
-      Alert.alert(
-        'Localização negada',
-        'Para medir distância e ritmo o app precisa de acesso à localização.'
-      );
-      return;
-    }
-    await startAutoPause(handleMotionChange);
-    setWorkoutStartedAt(Date.now());
-    setWorkoutActive(true);
-  };
-
-  const handleStopWorkout = async () => {
-    Alert.alert('Encerrar treino?', undefined, [
-      { text: 'Continuar', style: 'cancel' },
-      {
-        text: 'Encerrar',
-        style: 'destructive',
-        onPress: async () => {
-          hapMedium();
-          announceWorkoutEnd();
-          const stats = workoutStats;
-          const start = workoutStartedAt;
-          stopWorkout(setWorkoutStats);
-          stopAutoPause(handleMotionChange);
-          setWorkoutStats(null);
-          setWorkoutActive(false);
-          setWorkoutStartedAt(null);
-          autoPausedRef.current = false;
-          if (start && stats && stats.distanceM >= 10) {
-            try {
-              const list = await addWorkout({
-                startTime: start,
-                endTime: Date.now(),
-                distanceM: stats.distanceM,
-                paceSecPerKm: stats.paceSecPerKm,
-              });
-              setWorkoutHistory(list);
-            } catch {}
-          }
-        },
-      },
-    ]);
-  };
-
-  const handleDeleteWorkout = (id: string) => {
-    Alert.alert('Apagar treino?', 'Essa ação não pode ser desfeita.', [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Apagar',
-        style: 'destructive',
-        onPress: async () => {
-          hapMedium();
-          const next = await deleteWorkout(id);
-          setWorkoutHistory(next);
-        },
-      },
-    ]);
-  };
-
   if (!iconsLoaded || !ready || loading) {
     return (
       <SafeAreaView style={styles.container}>
@@ -3055,20 +2863,6 @@ export default function App() {
                   </Pressable>
                   <Pressable
                     hitSlop={10}
-                    onPress={() => {
-                      hapLight();
-                      setHistoryOpen(true);
-                    }}
-                    style={styles.subtleIconBtn}
-                  >
-                    <Ionicons
-                      name="time-outline"
-                      size={18}
-                      color={theme.textSoft}
-                    />
-                  </Pressable>
-                  <Pressable
-                    hitSlop={10}
                     onPress={toggleGroupByArtist}
                     style={[
                       styles.subtleIconBtn,
@@ -3141,53 +2935,6 @@ export default function App() {
                 )}
               </>
             )}
-
-            <View style={styles.toolRow}>
-              {workoutActive && workoutStats ? (
-                <Pressable
-                  style={[styles.workoutChipPill, { flex: 1 }]}
-                  onPress={handleStopWorkout}
-                >
-                  <View style={styles.workoutLive} />
-                  <Text style={styles.workoutChipText} numberOfLines={1}>
-                    <Text style={styles.workoutChipNum}>
-                      {fmtKm(workoutStats.distanceM)}
-                    </Text>
-                    <Text style={styles.workoutChipUnit}> km</Text>
-                    <Text style={styles.workoutChipSep}>  ·  </Text>
-                    {workoutStats.distanceM < 100 ? (
-                      <Text style={styles.workoutChipWarm}>aquecendo</Text>
-                    ) : (
-                      <>
-                        <Text style={styles.workoutChipNum}>
-                          {fmtPace(workoutStats.paceSecPerKm)}
-                        </Text>
-                        <Text style={styles.workoutChipUnit}> /km</Text>
-                      </>
-                    )}
-                  </Text>
-                  <Ionicons
-                    name="close"
-                    size={14}
-                    color={theme.accent}
-                    style={{ marginLeft: spacing.sm }}
-                  />
-                </Pressable>
-              ) : (
-                <Pressable
-                  style={[styles.workoutStartPill, { flex: 1 }]}
-                  onPress={handleStartWorkout}
-                >
-                  <Ionicons
-                    name="walk"
-                    size={16}
-                    color={theme.accent}
-                    style={{ marginRight: spacing.xs }}
-                  />
-                  <Text style={styles.workoutStartText}>Iniciar treino</Text>
-                </Pressable>
-              )}
-            </View>
 
             <SegmentedTabs tab={tab} onChange={setTab} />
 
@@ -3435,13 +3182,6 @@ export default function App() {
         onCreateAndAdd={
           bulkAddOpen ? bulkCreatePlaylistAndAdd : createPlaylistAndAdd
         }
-      />
-
-      <HistorySheet
-        visible={historyOpen}
-        history={workoutHistory}
-        onClose={() => setHistoryOpen(false)}
-        onDelete={handleDeleteWorkout}
       />
 
       <SettingsSheet
@@ -3784,135 +3524,6 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
 
-  // Tool row (workout control)
-  toolRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-    paddingHorizontal: spacing.lg,
-    paddingBottom: spacing.md,
-  },
-  workoutStartPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: theme.accentSoft,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: 10,
-    borderRadius: radius.full,
-  },
-  historyPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: theme.surfaceOverlay,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 7,
-    borderRadius: radius.full,
-  },
-  historyPillText: {
-    color: theme.textSoft,
-    fontFamily: ff,
-    fontSize: font.button,
-    fontWeight: weight.semibold,
-    letterSpacing: 0.1,
-  },
-  debugPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: theme.surfaceOverlay,
-    paddingHorizontal: spacing.sm + 2,
-    paddingVertical: 6,
-    borderRadius: radius.full,
-  },
-  debugPillText: {
-    color: theme.textSoft,
-    fontFamily: ff,
-    fontSize: font.caption,
-    fontWeight: weight.medium,
-  },
-  workoutStartText: {
-    color: theme.accent,
-    fontFamily: ff,
-    fontSize: font.button,
-    fontWeight: weight.semibold,
-    letterSpacing: 0.1,
-  },
-  workoutChipPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: theme.accentSoft,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: 10,
-    borderRadius: radius.full,
-  },
-  workoutLive: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: theme.accent,
-    marginRight: spacing.sm,
-  },
-  workoutChipText: {
-    flex: 1,
-    color: theme.accent,
-    fontFamily: ff,
-    fontSize: font.button,
-    fontWeight: weight.semibold,
-    letterSpacing: 0.1,
-  },
-  workoutChipNum: {
-    fontVariant: ['tabular-nums'],
-  },
-  workoutChipUnit: {
-    opacity: 0.7,
-    fontWeight: weight.medium,
-  },
-  workoutChipSep: {
-    opacity: 0.5,
-  },
-  workoutChipWarm: {
-    fontStyle: 'italic',
-    opacity: 0.75,
-  },
-  workoutStats: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  workoutStat: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 3,
-  },
-  workoutStatVal: {
-    color: theme.text,
-    fontFamily: ff,
-    fontSize: font.body,
-    fontWeight: weight.semibold,
-    fontVariant: ['tabular-nums'],
-  },
-  workoutStatUnit: {
-    color: theme.textMuted,
-    fontFamily: ff,
-    fontSize: font.tiny,
-    fontWeight: weight.medium,
-  },
-  workoutStatWarm: {
-    color: theme.textMuted,
-    fontFamily: ff,
-    fontSize: font.caption,
-    fontWeight: weight.medium,
-    fontStyle: 'italic',
-  },
-  workoutDivider: {
-    width: 1,
-    height: 10,
-    backgroundColor: theme.divider,
-    marginHorizontal: spacing.md,
-  },
-
   // Segmented control
   segWrap: {
     paddingHorizontal: spacing.lg,
@@ -4233,6 +3844,13 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end',
     justifyContent: 'space-between',
   },
+  downloadArtworkLoading: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginTop: spacing.md,
+  },
   downloadLink: {
     color: theme.accent,
     fontFamily: ff,
@@ -4376,7 +3994,7 @@ const styles = StyleSheet.create({
     marginTop: 1,
   },
 
-  // Workout history
+  // Empty states shared by library sheets
   historyEmpty: {
     alignItems: 'center',
     justifyContent: 'center',
@@ -4389,62 +4007,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 22,
   },
-  historyRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: spacing.md,
-  },
-  historyDate: {
-    color: theme.text,
-    fontFamily: ff,
-    fontSize: font.callout,
-    fontWeight: weight.semibold,
-    letterSpacing: -0.1,
-  },
-  historyTime: {
-    color: theme.textMuted,
-    fontWeight: weight.regular,
-    fontSize: font.small,
-  },
-  historyStats: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    marginTop: 4,
-    gap: 3,
-  },
-  historyStatVal: {
-    color: theme.text,
-    fontFamily: ff,
-    fontSize: font.small,
-    fontWeight: weight.semibold,
-    fontVariant: ['tabular-nums'],
-  },
-  historyStatUnit: {
-    color: theme.textMuted,
-    fontFamily: ff,
-    fontSize: font.caption,
-    fontWeight: weight.medium,
-  },
-  historyDot: {
-    width: 3,
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: theme.textDim,
-    marginHorizontal: 7,
-    alignSelf: 'center',
-  },
-  historyDeleteBtn: {
-    width: 36,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginLeft: spacing.sm,
-  },
-  historyDivider: {
-    height: 1,
-    backgroundColor: theme.divider,
-  },
-
   // Now Playing
   npContainer: { flex: 1 },
   npHandleWrap: {
