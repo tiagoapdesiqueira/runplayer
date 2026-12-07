@@ -1,12 +1,17 @@
 import { NativeModule, requireNativeModule } from 'expo-modules-core';
 
 import type {
+  RemoteCommandDiagnostic,
   RunplayerAudioEvents,
   RunplayerAudioTrack,
 } from './types';
 
 declare class RunplayerAudioModule extends NativeModule<RunplayerAudioEvents> {
   setQueue(tracks: RunplayerAudioTrack[], startIndex: number): Promise<void>;
+  replaceQueueKeepingCurrent(
+    tracks: RunplayerAudioTrack[],
+    startIndex: number
+  ): Promise<void>;
   play(): Promise<void>;
   pause(): Promise<void>;
   setRepeatMode(mode: number): Promise<void>;
@@ -28,6 +33,8 @@ declare class RunplayerAudioModule extends NativeModule<RunplayerAudioEvents> {
   getDuration(): number;
   getIsPlaying(): boolean;
   getActiveIndex(): number;
+  getRemoteCommandDiagnostics(): RemoteCommandDiagnostic[];
+  clearRemoteCommandDiagnostics(): void;
 }
 
 export default requireNativeModule<RunplayerAudioModule>('RunplayerAudio');

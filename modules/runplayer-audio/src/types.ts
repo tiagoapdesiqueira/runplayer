@@ -23,6 +23,16 @@ export type TrackChangeEvent = {
 
 export type RemoteEvent = Record<string, never>;
 
+export type RemoteCommandDiagnostic = {
+  sequence: number;
+  command: string;
+  wasPlaying: boolean;
+  isPlaying: boolean;
+  nodeIsPlaying: boolean;
+  engineIsRunning: boolean;
+  nowPlayingRate: number;
+};
+
 export type RunplayerAudioEvents = {
   onPositionChanged: (event: PositionEvent) => void;
   onStateChanged: (event: StateEvent) => void;

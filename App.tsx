@@ -1304,6 +1304,9 @@ function SettingsSheet({
   onClose,
   onToggleCrossfade,
   onChangeCrossfadeSeconds,
+  remoteDiagnostics,
+  onRefreshRemoteDiagnostics,
+  onClearRemoteDiagnostics,
 }: {
   visible: boolean;
   crossfadeEnabled: boolean;
@@ -1311,6 +1314,9 @@ function SettingsSheet({
   onClose: () => void;
   onToggleCrossfade: (v: boolean) => void;
   onChangeCrossfadeSeconds: (n: number) => void;
+  remoteDiagnostics: string[];
+  onRefreshRemoteDiagnostics: () => void;
+  onClearRemoteDiagnostics: () => void;
 }) {
   const presets = [3, 6, 9, 12];
   return (
@@ -1384,6 +1390,33 @@ function SettingsSheet({
                 </View>
               </View>
             ) : null}
+          </View>
+
+          <View style={styles.remoteDiagnosticsBlock}>
+            <Text style={styles.settingsLabel}>Diagnóstico dos EarPods</Text>
+            <Text style={styles.settingsHint}>
+              Toque uma vez para pausar e outra para continuar. Depois volte
+              aqui e toque em Atualizar.
+            </Text>
+            <View style={styles.remoteDiagnosticsActions}>
+              <Pressable
+                onPress={onRefreshRemoteDiagnostics}
+                style={styles.remoteDiagnosticsButton}
+              >
+                <Text style={styles.presetText}>Atualizar</Text>
+              </Pressable>
+              <Pressable
+                onPress={onClearRemoteDiagnostics}
+                style={styles.remoteDiagnosticsButton}
+              >
+                <Text style={styles.presetText}>Limpar</Text>
+              </Pressable>
+            </View>
+            <Text selectable style={styles.remoteDiagnosticsText}>
+              {remoteDiagnostics.length > 0
+                ? remoteDiagnostics.slice(-6).join('\n')
+                : 'Nenhum comando do fone registrado.'}
+            </Text>
           </View>
         </Pressable>
       </Pressable>
@@ -1751,6 +1784,7 @@ export default function App() {
   const [crossfadeEnabled, setCrossfadeEnabled] = useState(true);
   const [crossfadeSeconds, setCrossfadeSeconds] = useState(6);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [remoteDiagnostics, setRemoteDiagnostics] = useState<string[]>([]);
   const [downloadOpen, setDownloadOpen] = useState(false);
 
   useEffect(() => {
@@ -1769,6 +1803,34 @@ export default function App() {
   const awaitingTrackProgressRef = useRef(false);
 
   const progress = useAudioProgress(500);
+
+  const refreshRemoteDiagnostics = useCallback(() => {
+    const stateLabel = (value: boolean) => (value ? 'tocando' : 'pausado');
+    try {
+      const diagnostics = AudioPlayer.getRemoteCommandDiagnostics();
+      setRemoteDiagnostics(
+        diagnostics.map(
+          (entry) =>
+            `#${entry.sequence} ${entry.command}: ` +
+            `${stateLabel(entry.wasPlaying)} → ${stateLabel(entry.isPlaying)} | ` +
+            `nó ${stateLabel(entry.nodeIsPlaying)} | ` +
+            `motor ${entry.engineIsRunning ? 'ligado' : 'parado'} | ` +
+            `tela ${entry.nowPlayingRate}`
+        )
+      );
+    } catch {
+      setRemoteDiagnostics(['Não foi possível ler o diagnóstico.']);
+    }
+  }, []);
+
+  const clearRemoteDiagnostics = useCallback(() => {
+    try {
+      AudioPlayer.clearRemoteCommandDiagnostics();
+      setRemoteDiagnostics([]);
+    } catch {
+      setRemoteDiagnostics(['Não foi possível limpar o diagnóstico.']);
+    }
+  }, []);
 
   const persistPlaylists = useCallback((next: Playlist[]) => {
     setPlaylists(next);
@@ -2188,24 +2250,21 @@ export default function App() {
     const list = songsForContext(context);
     if (list.length === 0) return;
     hapMedium();
-    const wasPlaying = playingRef.current;
-    const position = AudioPlayer.getPosition();
     const nativeTrack = currentId ? null : await AudioPlayer.getActiveTrack();
     const activeId = currentId ?? nativeTrack?.id;
     if (shuffleOn) {
       // disable shuffle: restore original order
       setShuffleOn(false);
       const idx = activeId ? list.findIndex((f) => f.id === activeId) : 0;
-      await buildQueue(list, Math.max(0, idx));
-      if (position > 0) await AudioPlayer.seekTo(position);
-      if (wasPlaying) await AudioPlayer.play();
+      await AudioPlayer.replaceQueueKeepingCurrent(
+        toTracks(list),
+        Math.max(0, idx)
+      );
       return;
     }
     const shuffled = buildShuffledQueue(list, activeId);
     setShuffleOn(true);
-    await buildQueue(shuffled, 0);
-    if (position > 0 && activeId) await AudioPlayer.seekTo(position);
-    if (wasPlaying) await AudioPlayer.play();
+    await AudioPlayer.replaceQueueKeepingCurrent(toTracks(shuffled), 0);
   };
 
   const cycleRepeat = async () => {
@@ -2993,6 +3052,7 @@ export default function App() {
                     hitSlop={10}
                     onPress={() => {
                       hapLight();
+                      refreshRemoteDiagnostics();
                       setSettingsOpen(true);
                     }}
                     style={styles.subtleIconBtn}
@@ -3312,6 +3372,9 @@ export default function App() {
           setCrossfadeSeconds(n);
           saveCrossfadeSeconds(n).catch(() => {});
         }}
+        remoteDiagnostics={remoteDiagnostics}
+        onRefreshRemoteDiagnostics={refreshRemoteDiagnostics}
+        onClearRemoteDiagnostics={clearRemoteDiagnostics}
       />
 
       <DownloadSheet
@@ -3594,6 +3657,31 @@ const styles = StyleSheet.create({
   },
   presetTextActive: {
     color: theme.accent,
+  },
+  remoteDiagnosticsBlock: {
+    marginTop: spacing.md,
+    paddingTop: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: theme.divider,
+  },
+  remoteDiagnosticsActions: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    marginTop: spacing.md,
+  },
+  remoteDiagnosticsButton: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: radius.md,
+    backgroundColor: theme.surfaceHigh,
+    alignItems: 'center',
+  },
+  remoteDiagnosticsText: {
+    color: theme.textMuted,
+    fontFamily: ff,
+    fontSize: 11,
+    lineHeight: 16,
+    marginTop: spacing.md,
   },
 
   // Header bar (playlist detail)

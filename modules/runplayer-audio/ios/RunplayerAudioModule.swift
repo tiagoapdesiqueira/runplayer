@@ -32,6 +32,11 @@ public class RunplayerAudioModule: Module {
             self.player?.setQueue(tracks: tracks, startIndex: startIndex)
         }
 
+        AsyncFunction("replaceQueueKeepingCurrent") {
+            (tracks: [[String: Any]], startIndex: Int) in
+            self.player?.replaceQueueKeepingCurrent(tracks: tracks, startIndex: startIndex)
+        }
+
         AsyncFunction("play") {
             self.player?.play()
         }
@@ -100,6 +105,14 @@ public class RunplayerAudioModule: Module {
 
         Function("getActiveIndex") { () -> Int in
             return self.player?.activeIndex ?? -1
+        }
+
+        Function("getRemoteCommandDiagnostics") { () -> [[String: Any]] in
+            return self.player?.getRemoteCommandDiagnostics() ?? []
+        }
+
+        Function("clearRemoteCommandDiagnostics") {
+            self.player?.clearRemoteCommandDiagnostics()
         }
     }
 }

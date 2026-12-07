@@ -55,11 +55,14 @@ final class AudioEnginePlayer {
     private var positionTimer: Timer?
     private var crossfadeTimer: Timer?
     private var crossfadeOutgoingNode: AVAudioPlayerNode?
+    private var pendingQueueReplacement: [QueuedTrack]?
 
     private var sessionInterruptObserver: NSObjectProtocol?
     private var sessionRouteObserver: NSObjectProtocol?
     private var engineConfigObserver: NSObjectProtocol?
     private var remoteCommandTargets: [(MPRemoteCommand, Any)] = []
+    private var remoteCommandSequence = 0
+    private var remoteCommandDiagnostics: [[String: Any]] = []
 
     init() {
         setupEngine()
@@ -176,17 +179,8 @@ final class AudioEnginePlayer {
 
     // MARK: - Queue
 
-    func setQueue(tracks: [[String: Any]], startIndex: Int) {
-        guard Thread.isMainThread else {
-            DispatchQueue.main.async { [weak self] in
-                self?.setQueue(tracks: tracks, startIndex: startIndex)
-            }
-            return
-        }
-        // A pending crossfade owns both player nodes.  Stop it before replacing
-        // the queue, otherwise its timer can later restore an old track.
-        cancelCrossfade()
-        let parsed: [QueuedTrack] = tracks.compactMap { dict in
+    private func parseTracks(_ tracks: [[String: Any]]) -> [QueuedTrack] {
+        tracks.compactMap { dict in
             guard let id = dict["id"] as? String,
                   let urlStr = dict["url"] as? String,
                   let url = URL(string: urlStr)
@@ -199,6 +193,19 @@ final class AudioEnginePlayer {
                 artworkUri: dict["artworkUri"] as? String
             )
         }
+    }
+
+    func setQueue(tracks: [[String: Any]], startIndex: Int) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in
+                self?.setQueue(tracks: tracks, startIndex: startIndex)
+            }
+            return
+        }
+        // A pending crossfade owns both player nodes.  Stop it before replacing
+        // the queue, otherwise its timer can later restore an old track.
+        cancelCrossfade()
+        let parsed = parseTracks(tracks)
         queue = parsed
         let idx = max(0, min(parsed.count - 1, startIndex))
         if parsed.isEmpty {
@@ -212,6 +219,45 @@ final class AudioEnginePlayer {
         pausedPosition = 0
         seekOffset = 0
         emitTrackChange()
+    }
+
+    func replaceQueueKeepingCurrent(tracks: [[String: Any]], startIndex: Int) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in
+                self?.replaceQueueKeepingCurrent(tracks: tracks, startIndex: startIndex)
+            }
+            return
+        }
+        let parsed = parseTracks(tracks)
+        guard activeIndex >= 0,
+              activeIndex < queue.count,
+              startIndex >= 0,
+              startIndex < parsed.count,
+              queue[activeIndex].id == parsed[startIndex].id,
+              currentFile != nil
+        else {
+            setQueue(tracks: tracks, startIndex: startIndex)
+            return
+        }
+
+        // During an active crossfade both audio nodes are live. Defer only the
+        // logical queue swap until the handoff, without touching either node.
+        if crossfadeTimer != nil {
+            pendingQueueReplacement = parsed
+            return
+        }
+        queue = parsed
+        activeIndex = startIndex
+    }
+
+    private func applyPendingQueueReplacement(currentTrackId: String) {
+        guard let replacement = pendingQueueReplacement else { return }
+        pendingQueueReplacement = nil
+        guard let index = replacement.firstIndex(where: { $0.id == currentTrackId }) else {
+            return
+        }
+        queue = replacement
+        activeIndex = index
     }
 
     @discardableResult
@@ -543,6 +589,9 @@ final class AudioEnginePlayer {
                 nodeRef.volume = 1.0
                 self.activeSlot = otherSlot
                 self.activeIndex = nextIndexCaptured
+                self.applyPendingQueueReplacement(
+                    currentTrackId: self.queue[nextIndexCaptured].id
+                )
                 // The next node has been playing for the entire transition.
                 // Set anchors so currentPosition continues from there.
                 self.pausedPosition = incomingPosition
@@ -561,12 +610,20 @@ final class AudioEnginePlayer {
             DispatchQueue.main.async { [weak self] in self?.cancelCrossfade() }
             return
         }
+        let currentTrackId = activeIndex >= 0 && activeIndex < queue.count
+            ? queue[activeIndex].id
+            : nil
         crossfadeTimer?.invalidate()
         crossfadeTimer = nil
         crossfadeOutgoingNode = nil
         stopNode(otherNode)
         otherNode.volume = 1.0
         currentNode.volume = 1.0
+        if let currentTrackId = currentTrackId {
+            applyPendingQueueReplacement(currentTrackId: currentTrackId)
+        } else {
+            pendingQueueReplacement = nil
+        }
     }
 
     // MARK: - Position
@@ -655,7 +712,7 @@ final class AudioEnginePlayer {
 
         let playTarget = center.playCommand.addTarget { [weak self] _ in
             guard let self = self else { return .noSuchContent }
-            self.performRemoteCommand {
+            self.performRemoteCommand(named: "play") {
                 self.play()
                 self.delegate?.playerRemoteCommand("play")
             }
@@ -665,7 +722,7 @@ final class AudioEnginePlayer {
 
         let pauseTarget = center.pauseCommand.addTarget { [weak self] _ in
             guard let self = self else { return .noSuchContent }
-            self.performRemoteCommand {
+            self.performRemoteCommand(named: "pause") {
                 self.pause()
                 self.delegate?.playerRemoteCommand("pause")
             }
@@ -675,7 +732,7 @@ final class AudioEnginePlayer {
 
         let toggleTarget = center.togglePlayPauseCommand.addTarget { [weak self] _ in
             guard let self = self else { return .noSuchContent }
-            self.performRemoteCommand {
+            self.performRemoteCommand(named: "toggle") {
                 if self._isPlaying {
                     self.pause()
                     self.delegate?.playerRemoteCommand("pause")
@@ -690,7 +747,7 @@ final class AudioEnginePlayer {
 
         let nextTarget = center.nextTrackCommand.addTarget { [weak self] _ in
             guard let self = self else { return .noSuchContent }
-            self.performRemoteCommand {
+            self.performRemoteCommand(named: "next") {
                 self.skipToNext()
                 self.delegate?.playerRemoteCommand("next")
             }
@@ -700,7 +757,7 @@ final class AudioEnginePlayer {
 
         let previousTarget = center.previousTrackCommand.addTarget { [weak self] _ in
             guard let self = self else { return .noSuchContent }
-            self.performRemoteCommand {
+            self.performRemoteCommand(named: "previous") {
                 self.skipToPrevious()
                 self.delegate?.playerRemoteCommand("prev")
             }
@@ -713,17 +770,53 @@ final class AudioEnginePlayer {
                 return .commandFailed
             }
             guard let self = self else { return .noSuchContent }
-            self.performRemoteCommand { self.seek(to: event.positionTime) }
+            self.performRemoteCommand(named: "seek") {
+                self.seek(to: event.positionTime)
+            }
             return .success
         }
         remoteCommandTargets.append((center.changePlaybackPositionCommand, positionTarget))
     }
 
-    private func performRemoteCommand(_ action: @escaping () -> Void) {
-        if Thread.isMainThread {
+    private func performRemoteCommand(
+        named command: String,
+        _ action: @escaping () -> Void
+    ) {
+        let run = {
+            let wasPlaying = self._isPlaying
             action()
-        } else {
-            DispatchQueue.main.sync(execute: action)
+            self.remoteCommandSequence += 1
+            let rate = MPNowPlayingInfoCenter.default().nowPlayingInfo?[
+                MPNowPlayingInfoPropertyPlaybackRate
+            ] as? NSNumber
+            self.remoteCommandDiagnostics.append([
+                "sequence": self.remoteCommandSequence,
+                "command": command,
+                "wasPlaying": wasPlaying,
+                "isPlaying": self._isPlaying,
+                "nodeIsPlaying": self.currentNode.isPlaying,
+                "engineIsRunning": self.engine.isRunning,
+                "nowPlayingRate": rate?.doubleValue ?? -1,
+            ])
+            if self.remoteCommandDiagnostics.count > 12 {
+                self.remoteCommandDiagnostics.removeFirst(
+                    self.remoteCommandDiagnostics.count - 12
+                )
+            }
         }
+        if Thread.isMainThread { run() } else { DispatchQueue.main.sync(execute: run) }
+    }
+
+    func getRemoteCommandDiagnostics() -> [[String: Any]] {
+        if Thread.isMainThread { return remoteCommandDiagnostics }
+        return DispatchQueue.main.sync { remoteCommandDiagnostics }
+    }
+
+    func clearRemoteCommandDiagnostics() {
+        let clear = {
+            self.remoteCommandDiagnostics.removeAll()
+            self.remoteCommandSequence = 0
+        }
+        if Thread.isMainThread { clear() } else { DispatchQueue.main.sync(execute: clear) }
     }
 }

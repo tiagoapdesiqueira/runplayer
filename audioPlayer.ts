@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import RunplayerAudio, {
   PositionEvent,
+  RemoteCommandDiagnostic,
   RunplayerAudioTrack,
   StateEvent,
   TrackChangeEvent,
@@ -31,6 +32,14 @@ export const AudioPlayer = {
   setQueue: async (tracks: Track[], startIndex = 0): Promise<void> => {
     currentQueue = tracks;
     await RunplayerAudio.setQueue(tracks as any, startIndex);
+  },
+
+  replaceQueueKeepingCurrent: async (
+    tracks: Track[],
+    startIndex: number
+  ): Promise<void> => {
+    await RunplayerAudio.replaceQueueKeepingCurrent(tracks as any, startIndex);
+    currentQueue = tracks;
   },
 
   reset: async (): Promise<void> => {
@@ -79,6 +88,10 @@ export const AudioPlayer = {
   getIsPlaying: (): boolean => RunplayerAudio.getIsPlaying(),
   getActiveTrackIndex: async (): Promise<number> =>
     RunplayerAudio.getActiveIndex(),
+  getRemoteCommandDiagnostics: (): RemoteCommandDiagnostic[] =>
+    RunplayerAudio.getRemoteCommandDiagnostics(),
+  clearRemoteCommandDiagnostics: (): void =>
+    RunplayerAudio.clearRemoteCommandDiagnostics(),
   getActiveTrack: async (): Promise<Track | null> => {
     const idx = RunplayerAudio.getActiveIndex();
     if (idx < 0 || idx >= currentQueue.length) return null;

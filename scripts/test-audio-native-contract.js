@@ -35,5 +35,11 @@ assert(
   /removeTarget/.test(engine),
   'Os handlers remotos precisam ser removidos ao destruir o player'
 );
+assert(
+  /performRemoteCommand\(named: "toggle"\)/.test(engine) &&
+    /getRemoteCommandDiagnostics/.test(engine) &&
+    /Function\("getRemoteCommandDiagnostics"\)/.test(moduleSource),
+  'O diagnóstico precisa registrar o comando físico recebido e o estado resultante'
+);
 
 console.log('Contrato nativo de interrupções, EarPods e repetição validado.');
