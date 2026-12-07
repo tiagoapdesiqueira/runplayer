@@ -1,0 +1,13 @@
+{
+  "name": "runplayer-audio-editor",
+  "version": "1.0.0",
+  "description": "Native waveform preview and destructive audio trimming for RunPlayer",
+  "main": "src/index.ts",
+  "license": "MIT",
+  "peerDependencies": {
+    "expo": "*",
+    "react": "*",
+    "react-native": "*"
+  },
+  "private": true
+}

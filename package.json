@@ -12,6 +12,7 @@
     "test:artwork-persistence": "node scripts/test-artwork-persistence.js",
     "test:downloader-build-phase": "node scripts/test-downloader-build-phase.js",
     "test:music-only": "node scripts/test-music-only.js",
+    "test:audio-trim": "node scripts/test-audio-trim.js",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -31,6 +32,7 @@
     "react-native-image-colors": "^2.4.0",
     "react-native-reanimated": "~3.16.1",
     "runplayer-audio": "file:./modules/runplayer-audio",
+    "runplayer-audio-editor": "file:./modules/runplayer-audio-editor",
     "runplayer-downloader": "file:./modules/runplayer-downloader"
   },
   "devDependencies": {

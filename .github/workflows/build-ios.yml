@@ -42,6 +42,7 @@ jobs:
           npm run test:download-selection
           npm run test:music-only
           npm run test:downloader-build-phase
+          npm run test:audio-trim
           npm run typecheck
 
       - name: Prepare embedded Python and yt-dlp

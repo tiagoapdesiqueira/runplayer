@@ -111,6 +111,9 @@ import {
   ExtractorStatus,
   YouTubeDownloader,
 } from './youtubeDownloader';
+import RunplayerAudioEditor, { TrimResult } from 'runplayer-audio-editor';
+import AudioTrimEditor, { AudioTrimTarget } from './AudioTrimEditor';
+import { migrateTrimReferences, positionAfterTrim } from './audioTrim';
 
 const DOC_DIR = FileSystem.documentDirectory ?? '';
 const { width: SCREEN_W, height: SCREEN_H } = Dimensions.get('window');
@@ -1753,6 +1756,7 @@ export default function App() {
   const [crossfadeSeconds, setCrossfadeSeconds] = useState(6);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
+  const [trimTarget, setTrimTarget] = useState<Enriched | null>(null);
 
   useEffect(() => {
     if (viewingPlaylistId) return;
@@ -1768,6 +1772,7 @@ export default function App() {
   const playingRef = useRef(false);
   const fadeOutStartedRef = useRef(false);
   const awaitingTrackProgressRef = useRef(false);
+  const trimResumePlaybackRef = useRef(false);
 
   const progress = useAudioProgress(500);
 
@@ -2564,6 +2569,128 @@ export default function App() {
     );
   };
 
+  const openTrimEditor = async (song: Enriched) => {
+    hapLight();
+    trimResumePlaybackRef.current = AudioPlayer.getIsPlaying();
+    if (trimResumePlaybackRef.current) {
+      await AudioPlayer.cancelCrossfade();
+      await AudioPlayer.pause();
+    }
+    setTrimTarget(song);
+  };
+
+  const closeTrimEditor = async () => {
+    await RunplayerAudioEditor.stopPreview().catch(() => {});
+    setTrimTarget(null);
+    if (trimResumePlaybackRef.current) {
+      trimResumePlaybackRef.current = false;
+      await AudioPlayer.play().catch(() => {});
+    }
+  };
+
+  const saveTrim = async (start: number, end: number) => {
+    const song = trimTarget;
+    if (!song) return;
+    const queue = await AudioPlayer.getQueue();
+    const activeIndex = await AudioPlayer.getActiveTrackIndex();
+    const activeTrack =
+      activeIndex >= 0 && activeIndex < queue.length ? queue[activeIndex] : null;
+    const activeWasTrimmed = activeTrack?.id === song.id;
+    const oldPosition = AudioPlayer.getPosition();
+    const shouldResume = trimResumePlaybackRef.current;
+    const savedResume = await loadResume();
+
+    await AudioPlayer.cancelCrossfade();
+    await AudioPlayer.pause();
+    await AudioPlayer.reset();
+
+    let result: TrimResult;
+    try {
+      result = await RunplayerAudioEditor.trim(song.uri, start, end);
+    } catch (error) {
+      if (queue.length > 0) {
+        await AudioPlayer.setQueue(queue, Math.max(0, activeIndex));
+        if (oldPosition > 0) await AudioPlayer.seekTo(oldPosition);
+      }
+      throw error;
+    }
+
+    const migrated = migrateTrimReferences({
+      playlists,
+      recentlyPlayed,
+      metadataCache: metaCacheRef.current,
+      resume: savedResume,
+      oldId: result.oldId,
+      newId: result.newId,
+      trimStart: start,
+      newDuration: result.duration,
+    });
+    metaCacheRef.current = migrated.metadataCache;
+    persistPlaylists(migrated.playlists);
+    setRecentlyPlayed(migrated.recentlyPlayed);
+    await saveRecentlyPlayed(migrated.recentlyPlayed);
+    if (migrated.resume) await saveResume(migrated.resume);
+
+    const nextMetadata: Metadata = {
+      ...(song.meta ?? metaCacheRef.current[result.newId] ?? {}),
+      durationSec: result.duration,
+    };
+    metaCacheRef.current[result.newId] = nextMetadata;
+    await saveMetaCache(metaCacheRef.current);
+    const nextFile: Enriched = {
+      id: result.newId,
+      name: result.newId.replace(/\.(?:mp3|m4a)$/i, ''),
+      uri: result.uri,
+      meta: nextMetadata,
+    };
+    const nextFiles = files.map((file) =>
+      file.id === result.oldId ? nextFile : file
+    );
+    filesByIdRef.current.delete(result.oldId);
+    filesByIdRef.current.set(result.newId, nextFile);
+    setFiles(nextFiles);
+    setSelectedIds((previous) => {
+      if (!previous.has(result.oldId)) return previous;
+      const next = new Set(previous);
+      next.delete(result.oldId);
+      next.add(result.newId);
+      return next;
+    });
+    setSelectedPlaylistIds((previous) => {
+      if (!previous.has(result.oldId)) return previous;
+      const next = new Set(previous);
+      next.delete(result.oldId);
+      next.add(result.newId);
+      return next;
+    });
+
+    if (currentId === result.oldId) setCurrentId(result.newId);
+    const restoredQueue = queue.map((track) =>
+      track.id === result.oldId
+        ? {
+            ...track,
+            id: result.newId,
+            url: result.uri,
+            title: nextMetadata.title || nextFile.name,
+            artist: nextMetadata.artist || 'Desconhecido',
+            artworkUri: nextMetadata.artworkUri,
+          }
+        : track
+    );
+    if (restoredQueue.length > 0) {
+      const restoredIndex = Math.max(0, Math.min(activeIndex, restoredQueue.length - 1));
+      await AudioPlayer.setQueue(restoredQueue, restoredIndex);
+      const restoredPosition = activeWasTrimmed
+        ? positionAfterTrim(oldPosition, start, result.duration)
+        : oldPosition;
+      if (restoredPosition > 0) await AudioPlayer.seekTo(restoredPosition);
+      if (shouldResume) await AudioPlayer.play();
+    }
+
+    trimResumePlaybackRef.current = false;
+    setTrimTarget(null);
+  };
+
   const openSongMenu = (song: Enriched, inPlaylistId?: string) => {
     hapLight();
     const options: any[] = [];
@@ -2605,6 +2732,10 @@ export default function App() {
         onPress: () => enterSelectionMode(song.id),
       });
     }
+    options.push({
+      text: 'Recortar áudio',
+      onPress: () => openTrimEditor(song),
+    });
     options.push({
       text: 'Excluir da pasta',
       style: 'destructive',
@@ -3310,6 +3441,23 @@ export default function App() {
           setCrossfadeSeconds(n);
           saveCrossfadeSeconds(n).catch(() => {});
         }}
+      />
+
+      <AudioTrimEditor
+        target={
+          trimTarget
+            ? ({
+                id: trimTarget.id,
+                uri: trimTarget.uri,
+                title: trimTarget.meta?.title || trimTarget.name,
+                artist: trimTarget.meta?.artist,
+              } satisfies AudioTrimTarget)
+            : null
+        }
+        onCancel={() => {
+          closeTrimEditor().catch(() => {});
+        }}
+        onSave={saveTrim}
       />
 
       <DownloadSheet
